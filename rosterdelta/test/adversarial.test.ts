@@ -8,7 +8,7 @@ import type { Proof } from '../src/engine.ts'
 import { Engine } from '../src/engine.ts'
 import { explainExchange } from '../src/exchange.ts'
 import { verify } from '../src/verify.ts'
-import { denseRoster } from '../scripts/dense-roster.ts'
+import { constrainedRoster, denseRoster } from '../scripts/dense-roster.ts'
 
 const mutationSample = process.env.ROSTERDELTA_MUTATION_SAMPLE === '1'
 function fixture(name: string): Roster {
@@ -164,4 +164,41 @@ test('maximum dense model handles 300 staff, 24 blocks and 500 seats, including 
   const jointDone = performance.now()
   const ms = (from: number, to: number) => `${(to - from).toFixed(1)} ms`
   console.log(`Maximum dense: ${checked.edgesChecked} edges, base ${ms(begin, solved)}, shortlist ${ms(solved, shortlist)}, proof ${Buffer.byteLength(JSON.stringify(proof))} bytes in ${ms(shortlist, proved)}, ${backups.length} backups ${ms(proved, covered)}, joint ${ms(covered, jointDone)}`)
+})
+
+test('constrained maximum roster agrees with fresh re-solves under sparse skills, locks, caps and absences', { skip: mutationSample }, () => {
+  const input = constrainedRoster(7)
+  const begin = performance.now()
+  const engine = new Engine(input)
+  const solved = performance.now()
+  assert.equal(input.seats.length, 500)
+  assert.ok(input.seats.filter(seat => seat.locked).length >= 20)
+  assert.equal(verify(engine.prove(null)).outcome.status, 'optimal')
+  assert.equal(checkRoster(input, engine.plan.assignments, null).cost, engine.plan.cost)
+  let seed = 11, agreed = 0, impossible = 0
+  const rng = (n: number): number => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n }
+  for (let index = 0; index < 40; index++) {
+    const seat: Roster['seats'][number] = input.seats[rng(input.seats.length)]
+    const condition: AtomicCondition = index % 2
+      ? force(seat.id, input.staff[rng(input.staff.length)].id)
+      : refuse(seat.blockId, engine.plan.assignments[input.seats.indexOf(seat)] ?? input.staff[rng(input.staff.length)].id)
+    const proof = engine.prove(condition)
+    const checked = verify(proof)
+    assert.deepEqual(checked.outcome, proof.outcome)
+    const fresh = engine.resolveFresh(condition)
+    assert.equal(proof.outcome.status, fresh.status, JSON.stringify(condition))
+    if (proof.outcome.status === 'optimal' && fresh.status === 'optimal') assert.equal(proof.outcome.delta, fresh.delta)
+    else impossible++
+    agreed++
+  }
+  const queried = performance.now()
+  const backups = engine.backups(input.blocks[0].id)
+  const firstFeasible = backups.findIndex(backup => !backup.blocked)
+  assert.ok(backups.slice(firstFeasible < 0 ? backups.length : firstFeasible).every(backup => !backup.blocked))
+  const decline = backups.filter(backup => !backup.blocked).slice(0, 2)
+  const joint = engine.prove({ kind: 'joint', actions: decline.map(backup => refuse(backup.blockId, backup.staffId)) })
+  assert.deepEqual(verify(joint).outcome, joint.outcome)
+  const done = performance.now()
+  assert.ok(impossible > 0 && impossible < agreed)
+  console.log(`Constrained maximum: base ${(solved - begin).toFixed(1)} ms, ${agreed} residual answers equal fresh re-solves (${impossible} infeasible) in ${(queried - solved).toFixed(1)} ms, ${backups.length} backups and a checked joint scenario in ${(done - queried).toFixed(1)} ms`)
 })
