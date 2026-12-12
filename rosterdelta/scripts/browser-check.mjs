@@ -12,10 +12,29 @@ const root = new URL('../', import.meta.url)
 const artifacts = await mkdtemp(join(tmpdir(), 'rosterdelta-browser-'))
 const browser = await chromium.launch(process.env.ROSTERDELTA_CHROME
   ? { headless: true, executablePath: process.env.ROSTERDELTA_CHROME }
-  : { headless: true, channel: 'chrome' })
+  : { headless: true, ...(process.env.ROSTERDELTA_BUNDLED_CHROMIUM === '1' ? {} : { channel: 'chrome' }) })
 
 try {
   const context = await browser.newContext({ offline: true, viewport: { width: 1440, height: 960 }, acceptDownloads: true })
+  await context.addInitScript(() => {
+    const NativeWorker = window.Worker
+    window.Worker = class extends NativeWorker {
+      constructor(...args) {
+        super(...args)
+        this.held = new Set()
+        Object.defineProperty(this, 'onmessage', { set: handler => {
+          this.addEventListener('message', event => {
+            if (!this.held.delete(event.data.id)) { handler(event); return }
+            window.rosterdeltaReleaseProof = () => handler(event)
+          })
+        } })
+      }
+      postMessage(message, ...args) {
+        if (window.rosterdeltaHoldProof && message.kind === 'verify') this.held.add(message.id)
+        return super.postMessage(message, ...args)
+      }
+    }
+  })
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -36,12 +55,18 @@ try {
   const audit = await page.evaluate(async () => (await window.axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21aa'] } })).violations)
   assert.deepEqual(audit.map(item => [item.id, item.nodes.map(node => node.target)]), [])
 
+  await page.evaluate(() => { window.rosterdeltaHoldProof = true })
+  await button('View proof').click()
+  await page.waitForFunction(() => typeof window.rosterdeltaReleaseProof === 'function')
+
   await button(/Chen Wu/).focus()
   await page.keyboard.press('Enter')
   await ready()
   assert.match(await metrics.innerText(), /Seats changed\s+3/)
   assert.match(await schedule.innerText(), /Chen Wu/)
   assert.match(await page.evaluate(() => document.activeElement.textContent), /Chen Wu/)
+  await page.evaluate(() => { window.rosterdeltaHoldProof = false; window.rosterdeltaReleaseProof() })
+  assert.equal(await dialog.isVisible(), false, 'A delayed base certificate must not replace the selected scenario.')
 
   await button(/What if Bo can/).click()
   await page.getByRole('heading', { name: 'If someone can’t come' }).waitFor()
@@ -101,8 +126,48 @@ try {
   await button('Scenarios').click()
   await button(/Night Market Crew/).click()
   await page.getByText('Same optimal cost', { exact: true }).waitFor()
+  await button('Edit roster').click()
+  await page.getByLabel('Roster title').fill('Edited night market')
+  await button('Seats', { exact: true }).click()
+  await page.getByLabel('Post name, row 1').fill('Radio control')
+  const templateDownload = page.waitForEvent('download')
+  await button('Download template').click()
+  assert.equal((await templateDownload).suggestedFilename(), 'roster-template.json')
+  const schemaDownload = page.waitForEvent('download')
+  await button('JSON Schema').click()
+  assert.equal((await schemaDownload).suggestedFilename(), 'roster.schema.json')
+  await button('Apply roster').click()
+  await ready()
+  await page.getByText('Edited night market', { exact: false }).first().waitFor()
+  await page.getByRole('heading', { name: 'Radio control' }).waitFor()
+
+  await button('Scenarios').click()
+  await button(/Two-block production crew/).click()
+  await ready()
+  await button(/Ari Shah/).click()
+  await ready()
+  const exchange = page.getByRole('region', { name: 'Certified exchange across time blocks' })
+  await exchange.getByText(/Morning.*Audio lead/).first().waitFor()
+  await exchange.getByText(/Evening.*Support desk/).first().waitFor()
+
+  await button('Scenarios').click()
+  await button(/Winter Showcase/).click()
+  await ready()
+  await button('Backup risk').click()
+  await page.getByRole('heading', { name: /Locked.*needs action/ }).waitFor()
+  assert.match(await page.locator('.blocked-choice').first().innerText(), /Liv Hassan/)
+  await button('Joint scenario').click()
+  await page.getByLabel('Staff', { exact: true }).selectOption('bo')
+  await button('Add condition').click()
+  await page.getByLabel('Staff', { exact: true }).selectOption('chen')
+  await button('Add condition').click()
+  await button('Check joint scenario').click()
+  await ready()
+  assert.match(await metrics.innerText(), /Critical vacancies\s+1/)
+  await button('View proof').click()
+  await dialog.getByText('Joint optimal flow').waitFor()
   assert.deepEqual(errors, [])
-  console.log('Offline Chrome: decisions, keyboard, proof download/verification/tamper, CSV, import, absences, scenario switching, and axe checks passed.')
+  console.log('Offline Chromium: decisions, keyboard, proof race and verification, CSV, editor, schema, cross-block exchange, joint conditions, and axe checks passed.')
 } finally {
   await browser.close()
   await rm(join(artifacts, 'proof.json'), { force: true })

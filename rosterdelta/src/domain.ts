@@ -1,4 +1,4 @@
-export const limits = { staff: 300, blocks: 24, seats: 500, inputBytes: 2_000_000, proofBytes: 15_000_000 }
+export const limits = { staff: 300, blocks: 24, seats: 500, joint: 32, inputBytes: 2_000_000, proofBytes: 15_000_000 }
 
 export interface Block { id: string; label: string; start: string; end: string }
 export interface Staff { id: string; name: string; skills: string[]; blocks: string[]; maxShifts: number }
@@ -10,7 +10,8 @@ export interface Absence { staffId: string; blockId: string }
 export interface Roster {
   version: 1; title: string; blocks: Block[]; staff: Staff[]; seats: Seat[]; absences: Absence[]
 }
-export type Condition = { kind: 'assign'; seatId: string; staffId: string } | ({ kind: 'decline' } & Absence)
+export type AtomicCondition = { kind: 'assign'; seatId: string; staffId: string } | ({ kind: 'decline' } & Absence)
+export type Condition = AtomicCondition | { kind: 'joint'; actions: AtomicCondition[] }
 export interface Objective { critical: number; regular: number; changed: number }
 export interface Plan { assignments: Array<string | null>; objective: Objective; cost: number }
 
@@ -111,9 +112,7 @@ export function parseRoster(value: unknown): Roster {
   return roster
 }
 
-export function parseCondition(value: unknown, roster: Roster): Condition | null {
-  if (value === null) return null
-  const item = record(value, 'Condition')
+function parseAtomic(item: Record<string, unknown>, roster: Roster): AtomicCondition {
   const staffId = id(item.staffId, 'Condition staff ID')
   check(roster.staff.some(person => person.id === staffId), `Unknown staff member ${staffId}.`)
   if (item.kind === 'assign') {
@@ -125,6 +124,16 @@ export function parseCondition(value: unknown, roster: Roster): Condition | null
   const blockId = id(item.blockId, 'Condition block ID')
   check(roster.blocks.some(block => block.id === blockId), `Unknown block ${blockId}.`)
   return { kind: 'decline', staffId, blockId }
+}
+
+export function parseCondition(value: unknown, roster: Roster): Condition | null {
+  if (value === null) return null
+  const item = record(value, 'Condition')
+  if (item.kind !== 'joint') return parseAtomic(item, roster)
+  const actions = list(item.actions, 'Joint actions', limits.joint).map(raw => parseAtomic(record(raw, 'Joint action'), roster))
+  check(actions.length >= 2, 'Joint analysis needs at least two actions.')
+  unique(actions.map(action => JSON.stringify(action)), 'Joint actions')
+  return { kind: 'joint', actions }
 }
 
 export function audit(roster: Roster, assignments: Array<string | null>): Plan {

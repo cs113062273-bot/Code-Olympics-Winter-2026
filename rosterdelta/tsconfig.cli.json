@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "noEmit": false,
+    "rootDir": "src",
+    "outDir": "dist/cli",
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["src/cli.ts"]
+}

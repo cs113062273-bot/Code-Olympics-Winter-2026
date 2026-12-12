@@ -1,6 +1,7 @@
 import { check, parseCondition, parseRoster, record } from './domain.ts'
 import type { Condition, Plan, Roster } from './domain.ts'
-import { arcAt, buildGraph, extractPlan, resolve, unreachableReason } from './network.ts'
+import { checkRoster } from './check-roster.ts'
+import { arcAt, buildGraph, resolve, restrictGraph, unreachableReason } from './network.ts'
 import type { Base, Graph } from './network.ts'
 import type { Outcome } from './engine.ts'
 
@@ -30,13 +31,50 @@ function visitResidual(graph: Graph, base: Base, visit: (from: number, to: numbe
   }
 }
 
-function checkCondition(roster: Roster, condition: Condition | null, plan: Plan) {
-  if (condition?.kind === 'assign') {
-    const seatIndex = roster.seats.findIndex(seat => seat.id === condition.seatId)
-    check(plan.assignments[seatIndex] === condition.staffId, 'The roster does not contain the requested assignment.')
-  } else if (condition?.kind === 'decline') {
-    check(roster.seats.every((seat, index) => seat.blockId !== condition.blockId || plan.assignments[index] !== condition.staffId), 'The roster still assigns the declining staff member.')
+function decode(roster: Roster, graph: Graph, flow: number[], condition: Condition | null): Plan {
+  const assignments = roster.seats.map((seat, index) => seat.locked ? seat.published
+    : graph.options[index].find(option => flow[option.edge] === 1)?.staffId ?? null)
+  return checkRoster(roster, assignments, condition)
+}
+
+function readBase(value: unknown, graph: Graph, name: string): Base {
+  const raw = record(value, name)
+  return { flow: numbers(raw.flow, graph.edges.length, 'Flow'), potential: numbers(raw.potential, graph.nodes, 'Potential') }
+}
+
+function checkOptimal(roster: Roster, graph: Graph, base: Base, condition: Condition | null): Plan {
+  const cost = flowCost(graph, base.flow)
+  visitResidual(graph, base, (_from, _to, weight) => check(weight >= 0, 'A residual edge has negative reduced cost.'))
+  const plan = decode(roster, graph, base.flow, condition)
+  check(plan.cost === cost, 'Flow and domain objective disagree.')
+  return plan
+}
+
+function cutVertices(value: unknown, graph: Graph): Set<number> {
+  check(Array.isArray(value) && value.length <= graph.nodes && value.every(node => Number.isInteger(node) && node >= 0 && node < graph.nodes), 'Invalid cut vertices.')
+  return new Set(value)
+}
+
+function verifyJoint(roster: Roster, graph: Graph, base: Base, condition: Extract<Condition, { kind: 'joint' }>, witness: Record<string, unknown>, baseCost: number) {
+  const restricted = restrictGraph(roster, graph, base, condition.actions)
+  if ('reason' in restricted) {
+    check(witness.kind === 'joint-rule', 'Joint conditions are blocked by a roster rule.')
+    return { outcome: { status: 'impossible', reason: restricted.reason } as Outcome, additionalEdges: 0 }
   }
+  const constrained = restricted.graph
+  let outcome: Outcome
+  if (witness.kind === 'joint-cut') {
+    const vertices = cutVertices(witness.reachable, constrained)
+    check(vertices.has(0) && !vertices.has(constrained.sink), 'The joint cut must separate source and sink.')
+    const capacity = constrained.edges.reduce((sum, edge) => sum + (vertices.has(edge.from) && !vertices.has(edge.to) ? edge.capacity : 0), 0)
+    check(capacity < constrained.units, 'The joint cut does not rule out all required assignments.')
+    outcome = { status: 'impossible', reason: unreachableReason }
+  } else {
+    check(witness.kind === 'joint-flow', 'Expected a joint flow or cut.')
+    const plan = checkOptimal(roster, constrained, readBase(witness.solution, constrained, 'Joint solution'), condition)
+    outcome = { status: 'optimal', plan, delta: plan.cost - baseCost }
+  }
+  return { outcome, additionalEdges: constrained.edges.length }
 }
 
 function confirmClaim(value: unknown, outcome: Outcome) {
@@ -60,18 +98,20 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
   const roster = parseRoster(proof.roster)
   const condition = parseCondition(proof.condition, roster)
   const graph = buildGraph(roster)
-  const rawBase = record(proof.base, 'Base')
-  const base: Base = { flow: numbers(rawBase.flow, graph.edges.length, 'Flow'), potential: numbers(rawBase.potential, graph.nodes, 'Potential') }
-  const baseCost = flowCost(graph, base.flow)
-  visitResidual(graph, base, (_from, _to, weight) => check(weight >= 0, 'A base residual edge has negative reduced cost.'))
-  const initial = extractPlan(roster, graph, base.flow)
-  check(initial.cost === baseCost, 'Base flow and domain objective disagree.')
-
+  const base = readBase(proof.base, graph, 'Base')
+  const initial = checkOptimal(roster, graph, base, null)
+  const baseCost = initial.cost
   const witness = record(proof.witness, 'Witness')
+  if (condition?.kind === 'joint') {
+    const { outcome, additionalEdges } = verifyJoint(roster, graph, base, condition, witness, baseCost)
+    confirmClaim(proof.outcome, outcome)
+    return { outcome, condition, edgesChecked: graph.edges.length + additionalEdges, proofKind: witness.kind as string }
+  }
   const constraint = resolve(graph, roster, base, condition)
   let outcome: Outcome
   if (constraint.status === 'satisfied') {
     check(witness.kind === 'base', 'The condition already holds. Expected a base witness.')
+    checkRoster(roster, initial.assignments, condition)
     outcome = { status: 'optimal', plan: initial, delta: 0 }
   } else if (constraint.status === 'blocked') {
     check(witness.kind === 'rule', 'The condition is blocked by a roster rule.')
@@ -80,8 +120,7 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
     const arc = arcAt(graph, base.flow, base.potential, constraint.arcId)
     check(arc, 'The condition edge is unavailable.')
     if (witness.kind === 'cut') {
-      check(Array.isArray(witness.reachable) && witness.reachable.length <= graph.nodes && witness.reachable.every(node => Number.isInteger(node) && node >= 0 && node < graph.nodes), 'Invalid cut vertices.')
-      const vertices = new Set(witness.reachable)
+      const vertices = cutVertices(witness.reachable, graph)
       check(vertices.has(arc.to) && !vertices.has(arc.from), 'The cut does not separate the two endpoints.')
       visitResidual(graph, base, (from, to) => check(!vertices.has(from) || vertices.has(to), 'A residual edge crosses the claimed cut.'))
       outcome = { status: 'impossible', reason: unreachableReason }
@@ -109,12 +148,11 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
       })
       check(routeCost === arc.weight + distance[arc.from], 'The cycle does not attain the shortest-path bound.')
       const cost = flowCost(graph, updated)
-      const plan = extractPlan(roster, graph, updated)
+      const plan = decode(roster, graph, updated, condition)
       check(plan.cost === cost && cost - baseCost === routeCost, 'Route cost does not agree with the repaired roster.')
       outcome = { status: 'optimal', plan, delta: routeCost }
     }
   }
-  if (outcome.status === 'optimal') checkCondition(roster, condition, outcome.plan)
   confirmClaim(proof.outcome, outcome)
   return { outcome, condition, edgesChecked: graph.edges.length, proofKind: witness.kind as string }
 }

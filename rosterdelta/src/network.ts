@@ -1,7 +1,8 @@
 import { audit, pair } from './domain.ts'
-import type { Condition, Roster } from './domain.ts'
+import type { AtomicCondition, Roster } from './domain.ts'
 
-export interface Edge { from: number; to: number; capacity: number; cost: number }
+export type ExchangeEdge = { type: 'quota'; staffId: string } | { type: 'seat'; seatIndex: number; staffId: string | null }
+export interface Edge { from: number; to: number; capacity: number; cost: number; exchange?: ExchangeEdge }
 export interface Graph {
   edges: Edge[]; nodes: number; units: number; sink: number
   assignmentEdges: Map<string, number>; blockEdges: Map<string, number>
@@ -11,7 +12,9 @@ export interface Base { flow: number[]; potential: number[] }
 export interface ResidualArc { from: number; to: number; id: number; weight: number }
 export const unreachableReason = 'This choice has no feasible roster under the current locks, availability and limits.'
 
-export function buildGraph(roster: Roster): Graph {
+interface Restrictions { forced: Map<string, string>; declined: Set<string> }
+
+export function buildGraph(roster: Roster, restrictions?: Restrictions): Graph {
   const edges: Edge[] = []
   const assignmentEdges = new Map<string, number>()
   const blockEdges = new Map<string, number>()
@@ -23,9 +26,9 @@ export function buildGraph(roster: Roster): Graph {
   let units = 0
   const sink = 1
   const radix = roster.seats.length + 1
-  function edge(from: number, to: number, capacity: number, cost: number): number {
+  function edge(from: number, to: number, capacity: number, cost: number, exchange?: ExchangeEdge): number {
     const index = edges.length
-    edges.push({ from, to, capacity, cost })
+    edges.push({ from, to, capacity, cost, exchange })
     return index
   }
   for (const seat of roster.seats) {
@@ -39,22 +42,24 @@ export function buildGraph(roster: Roster): Graph {
     const seatNode = nodes++
     units++
     edge(seatNode, sink, 1, 0)
-    edge(0, seatNode, 1, (seat.critical ? radix ** 2 : radix) + Number(seat.published !== null))
+    const forced = restrictions?.forced.get(seat.id)
+    if (forced === undefined) edge(0, seatNode, 1, (seat.critical ? radix ** 2 : radix) + Number(seat.published !== null), { type: 'seat', seatIndex, staffId: null })
     roster.staff.forEach((person, index) => {
       const blockKey = pair(person.id, seat.blockId)
       if (!person.skills.includes(seat.skill) || !person.blocks.includes(seat.blockId) || absent.has(blockKey)) return
+      if ((forced !== undefined && person.id !== forced) || restrictions?.declined.has(blockKey)) return
       let personNode = people.get(index)
       if (personNode === undefined) {
         personNode = nodes++
         people.set(index, personNode)
-        edge(0, personNode, person.maxShifts - (fixedCounts.get(person.id) ?? 0), 0)
+        edge(0, personNode, person.maxShifts - (fixedCounts.get(person.id) ?? 0), 0, { type: 'quota', staffId: person.id })
       }
       let blockEdge = blockEdges.get(blockKey)
       if (blockEdge === undefined) {
         blockEdge = edge(personNode, nodes++, Number(!fixedBlocks.has(blockKey)), 0)
         blockEdges.set(blockKey, blockEdge)
       }
-      const assignmentEdge = edge(edges[blockEdge].to, seatNode, 1, Number(seat.published !== person.id))
+      const assignmentEdge = edge(edges[blockEdge].to, seatNode, 1, Number(seat.published !== person.id), { type: 'seat', seatIndex, staffId: person.id })
       assignmentEdges.set(pair(seat.id, person.id), assignmentEdge)
       options[seatIndex].push({ staffId: person.id, edge: assignmentEdge })
     })
@@ -93,7 +98,7 @@ export function topology(graph: Graph): number[][] {
 
 export type Constraint = { status: 'satisfied' } | { status: 'blocked'; reason: string } | { status: 'residual'; arcId: number }
 
-export function resolve(graph: Graph, roster: Roster, base: Base, condition: Condition | null): Constraint {
+export function resolve(graph: Graph, roster: Roster, base: Base, condition: AtomicCondition | null): Constraint {
   if (condition === null) return { status: 'satisfied' }
   if (condition.kind === 'assign') {
     const seat = roster.seats.find(item => item.id === condition.seatId)!
@@ -108,4 +113,21 @@ export function resolve(graph: Graph, roster: Roster, base: Base, condition: Con
   if (seat) return { status: 'blocked', reason: `Unlock ${seat.label} before removing its published assignee.` }
   const index = graph.blockEdges.get(pair(condition.staffId, condition.blockId))
   return index === undefined || base.flow[index] === 0 ? { status: 'satisfied' } : { status: 'residual', arcId: 2 * index + 1 }
+}
+
+export function restrictGraph(roster: Roster, graph: Graph, base: Base, actions: AtomicCondition[]): { graph: Graph } | { reason: string } {
+  const forced = new Map<string, string>()
+  const declined = new Set<string>()
+  for (const action of actions) {
+    const rule = resolve(graph, roster, base, action)
+    if (rule.status === 'blocked') return { reason: rule.reason }
+    if (action.kind === 'decline') {
+      declined.add(pair(action.staffId, action.blockId))
+    } else {
+      const previous = forced.get(action.seatId)
+      if (previous !== undefined && previous !== action.staffId) return { reason: `Multiple people are required in the same seat (${action.seatId}).` }
+      forced.set(action.seatId, action.staffId)
+    }
+  }
+  return { graph: buildGraph(roster, { forced, declined }) }
 }

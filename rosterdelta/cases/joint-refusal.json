@@ -1,0 +1,7 @@
+{
+  "kind": "joint",
+  "actions": [
+    { "kind": "decline", "staffId": "bo", "blockId": "doors" },
+    { "kind": "decline", "staffId": "chen", "blockId": "doors" }
+  ]
+}

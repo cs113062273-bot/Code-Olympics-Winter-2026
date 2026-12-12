@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { audit, parseRoster } from '../src/domain.ts'
-import type { Absence, Block, Condition, Roster } from '../src/domain.ts'
+import type { Absence, AtomicCondition, Block, Condition, Roster } from '../src/domain.ts'
 import { Engine } from '../src/engine.ts'
 import { verify } from '../src/verify.ts'
 
@@ -57,11 +59,12 @@ function projection(raw: string, start: number): Roster {
   return { version: 1, title: `Instance 8 projected days ${start}–${start + 5}`, blocks, staff, seats, absences: [] }
 }
 
-function direct(input: Roster) {
+export function direct(input: Roster, condition?: AtomicCondition) {
   const current = Array<string | null>(input.seats.length).fill(null)
   const taken = new Set<string>()
   const totals = new Map<string, number>()
   const absent = new Set(input.absences.map(a => `${a.staffId}/${a.blockId}`))
+  if (condition?.kind === 'decline') absent.add(`${condition.staffId}/${condition.blockId}`)
   const people = new Map(input.staff.map(person => [person.id, person]))
   const register = (index: number, person: Roster['staff'][number]) => {
     current[index] = person.id
@@ -76,6 +79,16 @@ function direct(input: Roster) {
   }
   const order = input.seats.map((_, index) => index).sort((a, b) => Number(input.seats[b].critical) - Number(input.seats[a].critical))
   for (const i of order) {
+    const seat = input.seats[i]
+    const requested = condition?.kind === 'assign' && condition.seatId === seat.id ? condition.staffId : undefined
+    if (!seat.locked && !requested) continue
+    if (seat.locked && requested && seat.published !== requested) return null
+    const person = people.get(requested ?? seat.published ?? '')
+    if (!person || !available(person, i)) return null
+    register(i, person)
+  }
+  for (const i of order) {
+    if (current[i] !== null) continue
     const person = people.get(input.seats[i].published ?? '')
     if (person && available(person, i)) register(i, person)
   }
@@ -88,7 +101,7 @@ function direct(input: Roster) {
 }
 
 function incident(template: Roster, seed: number): Roster {
-  const initial = direct(template)
+  const initial = direct(template)!
   const seats = template.seats.map((seat, index) => ({ ...seat, published: initial.assignments[index] }))
   const occupied = seats.filter(seat => seat.published !== null)
   const rng = randomFor(seed)
@@ -110,17 +123,21 @@ function outcome(engine: Engine, condition: Condition | null) {
   return claim.status === 'optimal' ? claim.plan.objective : null
 }
 
-const projectionFile = process.env.ROSTERDELTA_INSTANCE8
-const projected = projectionFile ? readFileSync(projectionFile, 'utf8') : null
-const inputs = [
+export function benchmarkInputs() {
+  const projectionFile = process.env.ROSTERDELTA_INSTANCE8
+  const projected = projectionFile ? readFileSync(projectionFile, 'utf8') : null
+  const inputs = [
   { suite: 'Synthetic, 100 staff and 72 seats', rosters: Array.from({ length: 40 }, (_, i) => incident(synthetic(301 + i, 100), 913 + i)) },
   { suite: 'Synthetic, 24 staff and 72 seats', rosters: Array.from({ length: 40 }, (_, i) => incident(synthetic(701 + i, 24), 431 + i)) },
-]
-if (projected) inputs.push({ suite: 'Instance 8 projected, 30 staff', rosters: Array.from({ length: 12 }, (_, i) => incident(projection(projected, i * 2), 510 + i)) })
+  ]
+  if (projected) inputs.push({ suite: 'Instance 8 projected, 30 staff', rosters: Array.from({ length: 12 }, (_, i) => incident(projection(projected, i * 2), 510 + i)) })
+  return inputs
+}
 
+function main() {
 const toOracle = process.argv.includes('--oracle-input')
 const oracle: unknown[] = []
-for (const { suite, rosters } of inputs) {
+for (const { suite, rosters } of benchmarkInputs()) {
   const baseMs: number[] = [], listMs: number[] = [], proofMs: number[] = []
   const exact = { critical: 0, regular: 0, changed: 0 }
   const greedy = { critical: 0, regular: 0, changed: 0 }
@@ -139,7 +156,7 @@ for (const { suite, rosters } of inputs) {
     outcome(engine, condition)
     proofMs.push(performance.now() - proofStart)
 
-    const directPlan = direct(roster)
+    const directPlan = direct(roster)!
     for (const key of ['critical', 'regular', 'changed'] as const) {
       exact[key] += engine.plan.objective[key]
       greedy[key] += directPlan.objective[key]
@@ -156,3 +173,6 @@ for (const { suite, rosters } of inputs) {
     ms: { base: [quantile(baseMs, .5), quantile(baseMs, .95)], shortlist: [quantile(listMs, .5), quantile(listMs, .95)], proofAndVerify: [quantile(proofMs, .5), quantile(proofMs, .95)] } }))
 }
 if (toOracle) console.log(JSON.stringify(oracle))
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main()

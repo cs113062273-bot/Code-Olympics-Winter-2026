@@ -77,16 +77,22 @@ export function push(flow: number[], arcs: number[]) {
   for (const arc of arcs) flow[Math.floor(arc / 2)] += arc % 2 === 0 ? 1 : -1
 }
 
-export function solveGraph(graph: Graph, adjacent: number[][]): Base {
+export function solveConstrainedGraph(graph: Graph, adjacent: number[][]): { base: Base } | { reachable: number[] } {
   const base: Base = { flow: Array(graph.edges.length).fill(0), potential: Array(graph.nodes).fill(0) }
   for (let unit = 0; unit < graph.units; unit++) {
     const { distance, prior } = shortestPaths(graph, adjacent, base, 0, graph.sink)
     const sinkDistance = distance[graph.sink]
-    check(Number.isFinite(sinkDistance), 'Cannot route all seats. Check the flow model.')
+    if (!Number.isFinite(sinkDistance)) return { reachable: distance.flatMap((label, node) => Number.isFinite(label) ? [node] : []) }
     push(base.flow, tracePath(graph, prior, 0, graph.sink))
     // Clamping every label at the settled sink distance keeps all residual weights
     // nonnegative, including edges whose tails were unreachable from the source.
     for (let node = 0; node < graph.nodes; node++) base.potential[node] += Math.min(distance[node], sinkDistance)
   }
-  return base
+  return { base }
+}
+
+export function solveGraph(graph: Graph, adjacent: number[][]): Base {
+  const result = solveConstrainedGraph(graph, adjacent)
+  check('base' in result, 'Cannot route all seats. Check the flow model.')
+  return result.base
 }

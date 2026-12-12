@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "Two-block production crew",
+  "blocks": [
+    { "id": "morning", "label": "Morning", "start": "2026-12-19T09:00:00Z", "end": "2026-12-19T12:00:00Z" },
+    { "id": "evening", "label": "Evening", "start": "2026-12-19T17:00:00Z", "end": "2026-12-19T20:00:00Z" }
+  ],
+  "staff": [
+    { "id": "ari", "name": "Ari Shah", "skills": ["audio", "desk"], "blocks": ["morning", "evening"], "maxShifts": 1 },
+    { "id": "bo", "name": "Bo Lin", "skills": ["audio"], "blocks": ["morning"], "maxShifts": 1 },
+    { "id": "chen", "name": "Chen Wu", "skills": ["desk"], "blocks": ["evening"], "maxShifts": 1 }
+  ],
+  "seats": [
+    { "id": "audio", "label": "Audio lead", "blockId": "morning", "skill": "audio", "critical": true, "published": "bo" },
+    { "id": "desk", "label": "Support desk", "blockId": "evening", "skill": "desk", "critical": false, "published": "ari" }
+  ]
+}

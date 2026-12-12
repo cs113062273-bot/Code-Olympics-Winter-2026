@@ -1,6 +1,9 @@
 import type { Condition, Roster } from '../domain.ts'
 import { check } from '../domain.ts'
 import { Engine } from '../engine.ts'
+import type { Proof } from '../engine.ts'
+import { explainExchange } from '../exchange.ts'
+import type { ExchangeStep } from '../exchange.ts'
 import { verify } from '../verify.ts'
 
 export interface RequestData {
@@ -10,7 +13,7 @@ export interface RequestData {
 
 export interface ResultData {
   load: { roster: Roster; plan: Engine['plan'] }; choices: ReturnType<Engine['choices']>
-  backup: ReturnType<Engine['backups']>; proof: ReturnType<Engine['prove']>; verify: ReturnType<typeof verify>
+  backup: ReturnType<Engine['backups']>; proof: { proof: Proof; exchange: ExchangeStep[] }; verify: ReturnType<typeof verify>
 }
 
 type Request = { [Key in keyof RequestData]: { id: number; kind: Key } & RequestData[Key] }[keyof RequestData]
@@ -29,7 +32,10 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
       check(engine, 'Load a roster first.')
       if (data.kind === 'choices') result = engine.choices(data.seatId)
       else if (data.kind === 'backup') result = engine.backups(data.blockId)
-      else result = engine.prove(data.condition)
+      else {
+        const proof = engine.prove(data.condition)
+        result = { proof, exchange: explainExchange(proof) }
+      }
     }
     self.postMessage({ id: data.id, ok: true, result })
   } catch (error) {

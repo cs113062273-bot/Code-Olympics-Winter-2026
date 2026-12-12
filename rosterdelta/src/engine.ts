@@ -1,7 +1,7 @@
-import { check, parseRoster } from './domain.ts'
-import type { Condition, Objective, Plan, Roster } from './domain.ts'
-import { push, shortestPaths, solveGraph, tracePath } from './flow.ts'
-import { arcAt, buildGraph, extractPlan, resolve, topology, unreachableReason } from './network.ts'
+import { check, parseCondition, parseRoster } from './domain.ts'
+import type { AtomicCondition, Condition, Objective, Plan, Roster } from './domain.ts'
+import { push, shortestPaths, solveConstrainedGraph, solveGraph, tracePath } from './flow.ts'
+import { arcAt, buildGraph, extractPlan, resolve, restrictGraph, topology, unreachableReason } from './network.ts'
 import type { Base, Graph } from './network.ts'
 
 export type Outcome =
@@ -12,6 +12,9 @@ export type Witness =
   | { kind: 'base' | 'rule' }
   | { kind: 'path'; arcs: number[]; distance: Array<number | null> }
   | { kind: 'cut'; reachable: number[] }
+  | { kind: 'joint-rule' }
+  | { kind: 'joint-flow'; solution: Base }
+  | { kind: 'joint-cut'; reachable: number[] }
 
 export interface Proof {
   format: 'rosterdelta-proof-v1'; roster: Roster; base: Base
@@ -19,7 +22,7 @@ export interface Proof {
 }
 
 export interface Choice { staffId: string; objective: Objective | null; delta: number | null }
-export interface Backup extends Choice { blockId: string }
+export interface Backup extends Choice { blockId: string; blocked: boolean }
 
 export function objectiveFromCost(cost: number, seats: number): Objective {
   const radix = seats + 1
@@ -55,7 +58,7 @@ export class Engine {
     return result
   }
 
-  private query(condition: Condition | null) {
+  private query(condition: AtomicCondition | null) {
     const constraint = resolve(this.graph, this.roster, this.base, condition)
     if (constraint.status !== 'residual') return constraint
     const arc = arcAt(this.graph, this.base.flow, this.base.potential, constraint.arcId)
@@ -65,7 +68,7 @@ export class Engine {
     return { status: 'route' as const, arc, tree, delta }
   }
 
-  private describe(condition: Condition): Pick<Choice, 'objective' | 'delta'> {
+  private describe(condition: AtomicCondition): Pick<Choice, 'objective' | 'delta'> {
     const answer = this.query(condition)
     if (answer.status === 'blocked') return { objective: null, delta: null }
     if (answer.status === 'satisfied') return { objective: this.plan.objective, delta: 0 }
@@ -86,17 +89,36 @@ export class Engine {
     const affected = this.roster.seats.flatMap((seat, index) => {
       const staffId = this.plan.assignments[index]
       if (!staffId || (blockId !== undefined && seat.blockId !== blockId)) return []
-      return [{ staffId, blockId: seat.blockId, ...this.describe({ kind: 'decline', staffId, blockId: seat.blockId }) }]
+      const result = this.describe({ kind: 'decline', staffId, blockId: seat.blockId })
+      return [{ staffId, blockId: seat.blockId, ...result, blocked: result.objective === null }]
     })
     return affected.sort((a, b) => {
-      const risk = (entry: Backup) => entry.objective ? entry.objective.critical : -1
-      return risk(b) - risk(a) || (b.delta ?? -1) - (a.delta ?? -1)
+      return Number(b.blocked) - Number(a.blocked) || (b.delta ?? 0) - (a.delta ?? 0)
     })
   }
 
-  prove(condition: Condition | null): Proof {
-    const answer = this.query(condition)
+  private solveAll(actions: AtomicCondition[]): Pick<Proof, 'outcome' | 'witness'> {
+    const result = restrictGraph(this.roster, this.graph, this.base, actions)
+    if ('reason' in result) return { outcome: { status: 'impossible', reason: result.reason }, witness: { kind: 'joint-rule' } }
+    const { graph } = result
+    const solution = solveConstrainedGraph(graph, topology(graph))
+    if ('reachable' in solution) {
+      return { outcome: { status: 'impossible', reason: unreachableReason }, witness: { kind: 'joint-cut', reachable: solution.reachable } }
+    }
+    const plan = extractPlan(this.roster, graph, solution.base.flow)
+    return { outcome: { status: 'optimal', plan, delta: plan.cost - this.plan.cost }, witness: { kind: 'joint-flow', solution: solution.base } }
+  }
+
+  /** Exact reference for experiments. It deliberately bypasses all residual-query reuse. */
+  resolveFresh(condition: AtomicCondition): Outcome {
+    return this.solveAll([condition]).outcome
+  }
+
+  prove(input: Condition | null): Proof {
+    const condition = parseCondition(input, this.roster)
     const header = { format: 'rosterdelta-proof-v1' as const, roster: this.roster, base: this.base, condition }
+    if (condition?.kind === 'joint') return { ...header, ...this.solveAll(condition.actions) }
+    const answer = this.query(condition)
     if (answer.status === 'blocked') {
       return { ...header, outcome: { status: 'impossible', reason: answer.reason }, witness: { kind: 'rule' } }
     }

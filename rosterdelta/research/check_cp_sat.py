@@ -10,8 +10,8 @@ from ortools.sat.python import cp_model
 def reference(roster, condition):
     model = cp_model.CpModel()
     absences = {(row['staffId'], row['blockId']) for row in roster['absences']}
-    if condition and condition['kind'] == 'decline':
-        absences.add((condition['staffId'], condition['blockId']))
+    actions = condition['actions'] if condition and condition['kind'] == 'joint' else [condition] if condition else []
+    absences.update((action['staffId'], action['blockId']) for action in actions if action['kind'] == 'decline')
     per_worker = defaultdict(list)
     per_block = defaultdict(list)
     critical, regular, changed = [], [], []
@@ -32,8 +32,10 @@ def reference(roster, condition):
             if pinned is None:
                 return None
             model.add(pinned == 1)
-        if condition and condition['kind'] == 'assign' and condition['seatId'] == seat['id']:
-            forced = options.get(condition['staffId'])
+        for action in actions:
+            if action['kind'] != 'assign' or action['seatId'] != seat['id']:
+                continue
+            forced = options.get(action['staffId'])
             if forced is None:
                 return None
             model.add(forced == 1)

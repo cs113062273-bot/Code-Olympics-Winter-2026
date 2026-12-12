@@ -90,7 +90,7 @@ test('invalid UTC timestamps, overlapping blocks, unknown references, and invali
 })
 
 function nextRandom(seed: number) {
-  return (n: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed % n }
+  return (n: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor(seed / 2 ** 32 * n) }
 }
 
 function smallRoster(seed: number): Roster {
@@ -106,13 +106,31 @@ function smallRoster(seed: number): Roster {
     return { id: `s${index}`, label: `Seat ${index}`, blockId: blocks[index % 2].id,
       skill: random(17) < 9 ? 'a' : 'b', critical: random(17) < 7, published: staff[original]?.id ?? null, locked: false }
   })
-  return { version: 1, title: `Random ${seed}`, blocks, staff, seats,
-    absences: seed % 3 === 0 ? [{ staffId: 'p0', blockId: blocks[0].id }] : [] }
+  const absences = seed % 3 === 0 ? [{ staffId: 'p0', blockId: blocks[0].id }] : []
+  const fixed = new Map<string, Set<string>>()
+  for (const seat of seats) {
+    if (random(3) !== 0) continue
+    const eligible = staff.filter(person => {
+      const occupied = fixed.get(person.id)
+      return person.skills.includes(seat.skill) && person.blocks.includes(seat.blockId)
+        && (occupied?.size ?? 0) < person.maxShifts && !occupied?.has(seat.blockId)
+        && !absences.some(absence => absence.staffId === person.id && absence.blockId === seat.blockId)
+    })
+    if (!eligible.length) continue
+    const person = eligible[random(eligible.length)]
+    seat.published = person.id
+    seat.locked = true
+    const occupied = fixed.get(person.id) ?? new Set<string>()
+    occupied.add(seat.blockId)
+    fixed.set(person.id, occupied)
+  }
+  return { version: 1, title: `Random ${seed}`, blocks, staff, seats, absences }
 }
 
 // This oracle enumerates schedules directly from the rules. It does not build a graph,
 // use the production parser/audit, or encode priorities into a scalar edge cost.
 function enumerate(input: Roster, condition: Condition | null) {
+  const operations = condition?.kind === 'joint' ? condition.actions : condition ? [condition] : []
   const options = input.seats.map(seat => input.staff.filter(person => person.skills.includes(seat.skill)
       && person.blocks.includes(seat.blockId)
       && !input.absences.some(absence => absence.staffId === person.id && absence.blockId === seat.blockId))
@@ -129,8 +147,10 @@ function enumerate(input: Roster, condition: Condition | null) {
     for (const [i, seat] of input.seats.entries()) {
       const person = picked[i]
       if (seat.locked && person !== seat.published) return
-      if (condition?.kind === 'assign' && seat.id === condition.seatId && condition.staffId !== person) return
-      if (condition?.kind === 'decline' && seat.blockId === condition.blockId && condition.staffId === person) return
+      for (const action of operations) {
+        if (action.kind === 'assign' && seat.id === action.seatId && action.staffId !== person) return
+        if (action.kind === 'decline' && seat.blockId === action.blockId && action.staffId === person) return
+      }
       if (person === null) score[seat.critical ? 0 : 1]++
       else {
         const key = `${person}/${seat.blockId}`
@@ -148,20 +168,38 @@ function enumerate(input: Roster, condition: Condition | null) {
   return optimum
 }
 
-test('120 seeded small rosters agree with direct enumeration for all 3,480 queries', () => {
-  for (let seed = 1; seed <= 120; seed++) {
+test('1,024 seeded rosters including random locks agree with enumeration for 31,744 base, single, and joint queries', () => {
+  const cases = process.env.ROSTERDELTA_MUTATION_SAMPLE === '1' ? 16 : 1024
+  let locked = 0
+  let count = 0
+  for (let seed = 1; seed <= cases; seed++) {
     const roster = smallRoster(seed)
+    locked += Number(roster.seats.some(seat => seat.locked))
     const engine = new Engine(roster)
-    const conditions = [null, ...roster.seats.flatMap(seat => roster.staff.map(person => assign(seat.id, person.id))),
+    const usedBySeat = new Map(roster.seats.map(seat => [seat.id, engine.choices(seat.id)]))
+    const conditions: (Condition | null)[] = [null, ...roster.seats.flatMap(seat => roster.staff.map(person => assign(seat.id, person.id))),
       ...roster.blocks.flatMap(block => roster.staff.map(person => decline(block.id, person.id)))]
+    conditions.push({ kind: 'joint', actions: [{ kind: 'decline', staffId: 'p0', blockId: roster.blocks[0].id }, { kind: 'decline', staffId: 'p1', blockId: roster.blocks[1].id }] },
+      { kind: 'joint', actions: [{ kind: 'assign', seatId: roster.seats[0].id, staffId: 'p2' }, { kind: 'assign', seatId: roster.seats[1].id, staffId: 'p2' }] })
     for (const condition of conditions) {
       const expected = enumerate(roster, condition)
       const { outcome } = verify(engine.prove(condition))
       const auditResult = outcome.status === 'optimal' ? audit(roster, outcome.plan.assignments) : null
       const actual = auditResult ? [auditResult.objective.critical, auditResult.objective.regular, auditResult.objective.changed] : null
       assert.deepEqual(actual, expected, `seed ${seed}, condition ${JSON.stringify(condition)}`)
+      if (condition?.kind === 'assign') {
+        const choice = usedBySeat.get(condition.seatId)?.find(item => item.staffId === condition.staffId)
+        if (expected !== null) assert.ok(choice, 'Every feasible candidate is listed.')
+        if (choice) {
+          assert.deepEqual(choice.objective, auditResult?.objective ?? null)
+          assert.equal(choice.delta, outcome.status === 'optimal' ? outcome.delta : null)
+        }
+      }
+      count++
     }
   }
+  assert.equal(count, 31 * cases)
+  assert.ok(locked >= cases * 0.3, `${locked} rosters included valid locks`)
 })
 
 test('CLI streams a proof into the verifier and accepts no false claim', () => {

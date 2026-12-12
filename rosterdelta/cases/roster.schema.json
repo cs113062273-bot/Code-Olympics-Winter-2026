@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RosterDelta input v1",
+  "type": "object",
+  "required": ["version", "title", "blocks", "staff", "seats"],
+  "properties": {
+    "version": { "const": 1 },
+    "title": { "$ref": "#/$defs/label" },
+    "blocks": { "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/block" } },
+    "staff": { "type": "array", "maxItems": 300, "items": { "$ref": "#/$defs/person" } },
+    "seats": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/seat" } },
+    "absences": { "type": "array", "maxItems": 7200, "uniqueItems": true, "items": { "$ref": "#/$defs/absence" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,48}$" },
+    "label": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S" },
+    "utc": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
+    "block": {
+      "type": "object", "required": ["id", "label", "start", "end"],
+      "properties": { "id": { "$ref": "#/$defs/id" }, "label": { "$ref": "#/$defs/label" }, "start": { "$ref": "#/$defs/utc" }, "end": { "$ref": "#/$defs/utc" } }
+    },
+    "person": {
+      "type": "object", "required": ["id", "name", "skills", "blocks", "maxShifts"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "name": { "$ref": "#/$defs/label" },
+        "skills": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "blocks": { "type": "array", "maxItems": 24, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "maxShifts": { "type": "integer", "minimum": 0, "maximum": 24 }
+      }
+    },
+    "seat": {
+      "type": "object", "required": ["id", "label", "blockId", "skill", "critical", "published"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" }, "label": { "$ref": "#/$defs/label" }, "blockId": { "$ref": "#/$defs/id" },
+        "skill": { "$ref": "#/$defs/id" }, "critical": { "type": "boolean" },
+        "published": { "anyOf": [{ "$ref": "#/$defs/id" }, { "type": "null" }] }, "locked": { "type": "boolean", "default": false }
+      }
+    },
+    "absence": {
+      "type": "object", "required": ["staffId", "blockId"],
+      "properties": { "staffId": { "$ref": "#/$defs/id" }, "blockId": { "$ref": "#/$defs/id" } }
+    }
+  }
+}

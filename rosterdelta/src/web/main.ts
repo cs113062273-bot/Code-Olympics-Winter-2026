@@ -4,16 +4,21 @@ import './style.css'
 import showcase from '../../cases/showcase.json' with { type: 'json' }
 import bottleneck from '../../cases/bottleneck.json' with { type: 'json' }
 import tie from '../../cases/tie.json' with { type: 'json' }
+import crossBlock from '../../cases/cross-block.json' with { type: 'json' }
+import template from '../../cases/template.json' with { type: 'json' }
+import schema from '../../cases/roster.schema.json' with { type: 'json' }
 import SolverWorker from './worker.ts?worker&inline'
-import { limits } from '../domain.ts'
-import type { Condition, Objective, Plan, Roster, Seat } from '../domain.ts'
-import type { Backup, Choice, Proof } from '../engine.ts'
-import type { RequestData, ResultData } from './worker.ts'
+import { limits, parseCondition, parseRoster } from '../domain.ts'
+import type { AtomicCondition, Condition, Roster, Seat } from '../domain.ts'
+import { WorkerClient } from './worker-client.ts'
+import { escape, render, seatName, staffName, state, time } from './view.ts'
+import { createEditor } from './editor.ts'
 
 const examples = [
   { value: showcase, summary: 'Compare two audio leads and see the moves each choice requires.' },
   { value: bottleneck, summary: 'Find the only person who can keep a critical post covered.' },
   { value: tie, summary: 'See two replacements with exactly the same cost.' },
+  { value: crossBlock, summary: 'Trace how a morning assignment changes the evening crew.' },
 ]
 const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
@@ -23,6 +28,7 @@ app.innerHTML = `
       <div class="toolbar">
         <button class="button ghost" data-action="scenarios"><span aria-hidden="true">▤</span> Scenarios</button>
         <button class="button ghost" data-action="import"><span aria-hidden="true">↑</span> Import roster</button>
+        <button class="button ghost" data-action="editor">Edit roster</button>
         <button class="button ghost top-proof" data-action="verify-file">Verify proof</button>
       </div>
     </div>
@@ -34,191 +40,12 @@ app.innerHTML = `
   <input type="file" id="proof-file" accept="application/json,.json" hidden>
   <div id="notification" class="notification" role="status" aria-live="polite"></div>`
 
-const workspace = document.querySelector<HTMLElement>('#workspace')!
 const dialog = document.querySelector<HTMLDialogElement>('#dialog')!
 const notification = document.querySelector<HTMLElement>('#notification')!
-const worker = new SolverWorker()
-let lastRequest = 0
-const pending = new Map<number, { resolve: (value: unknown) => void; reject: (reason: Error) => void }>()
-worker.onmessage = ({ data }) => {
-  const request = pending.get(data.id)
-  if (!request) return
-  pending.delete(data.id)
-  if (data.ok) request.resolve(data.result)
-  else request.reject(new Error(data.error))
-}
-worker.onerror = () => {
-  const error = new Error('The local calculation could not start. Reload the page and try again.')
-  for (const request of pending.values()) request.reject(error)
-  pending.clear()
-}
-
-function ask<Key extends keyof RequestData>(kind: Key, data: RequestData[Key]): Promise<ResultData[Key]> {
-  return new Promise((resolve, reject) => {
-    const id = ++lastRequest
-    pending.set(id, { resolve: value => resolve(value as ResultData[Key]), reject })
-    worker.postMessage({ kind, id, ...data })
-  })
-}
-
-const state: {
-  roster?: Roster; base?: Plan; plan?: Plan; block: string; seat: string; choices: Choice[]; backups: Backup[]
-  proof?: Proof; mode: 'choices' | 'backup'; origin: string; condition: Condition | null; error?: string; busy: boolean
-} = { block: '', seat: '', choices: [], backups: [], mode: 'choices', origin: 'Sample scenario', condition: null, busy: true }
-
-const characters: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-const escape = (value: string) => value.replace(/[&<>"']/g, character => characters[character])
-const staffName = (id: string | null) => state.roster?.staff.find(person => person.id === id)?.name ?? 'Unfilled'
-const seatName = (id: string) => state.roster?.seats.find(seat => seat.id === id)?.label ?? 'Seat'
-const time = (iso: string) => iso.slice(11, 16)
-const date = (iso: string) => new Intl.DateTimeFormat('en', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(iso))
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
-
-function initials(id: string) {
-  return staffName(id).split(/\s+/).slice(0, 2).map(word => [...word][0]).join('').toUpperCase()
-}
-
-function avatar(id: string): string {
-  const tone = [...id].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 5
-  return `<span class="avatar tone-${tone}" aria-hidden="true">${escape(initials(id))}</span>`
-}
-
-function reference(plan: Objective, base: Objective): string {
-  const critical = plan.critical - base.critical
-  if (critical) return critical === 1 ? '1 more critical vacancy' : `${Math.abs(critical)} ${critical > 0 ? 'more' : 'fewer'} critical vacancies`
-  const regular = plan.regular - base.regular
-  if (regular) return regular === 1 ? '1 more standard vacancy' : `${Math.abs(regular)} ${regular > 0 ? 'more' : 'fewer'} standard vacancies`
-  const changed = plan.changed - base.changed
-  return changed ? `${Math.abs(changed)} ${changed > 0 ? 'additional' : 'fewer'} ${Math.abs(changed) === 1 ? 'change' : 'changes'}` : 'Same optimal cost'
-}
-
-function assignment(id: string | null, extra: string) {
-  return id ? `<span class="assignment">${avatar(id)}<span>${escape(staffName(id))}</span>${extra}</span>` : '<span class="unfilled">Unfilled</span>'
-}
-
-function renderRow(seat: Seat, index: number, plan: Plan, roster: Roster): string {
-  const id = plan.assignments[index]
-  const changed = id !== seat.published
-  const absent = roster.absences.some(item => item.staffId === seat.published && item.blockId === seat.blockId)
-  const tag = absent ? '<span class="inline-tag absence">Absent</span>' : seat.locked ? '<span class="inline-tag">Locked</span>' : ''
-  return `<tr class="${state.seat === seat.id ? 'selected ' : ''}${changed ? 'changed' : ''}">
-      <td><button class="row-button" data-action="seat" data-id="${seat.id}" aria-pressed="${state.seat === seat.id}"><span>${escape(seat.label)}</span>${seat.critical ? '<small>Critical post</small>' : ''}</button></td>
-      <td>${assignment(seat.published, tag)}</td>
-      <td class="arrow" aria-hidden="true">${changed ? '→' : '·'}</td>
-      <td>${assignment(id, '')}</td>
-    </tr>`
-}
-
-function renderChoice(candidate: Choice, base: Plan): string {
-  const selected = state.condition?.kind === 'assign' && state.condition.seatId === state.seat && state.condition.staffId === candidate.staffId
-  const basePerson = state.roster?.seats.findIndex(seat => seat.id === state.seat) ?? -1
-  const recommended = base.assignments[basePerson] === candidate.staffId
-  const objective = candidate.objective
-  const detail = objective ? (recommended ? 'Best repair' : reference(objective, base.objective)) : 'No feasible repair'
-  return `<button class="choice ${selected ? 'chosen' : ''}" data-action="assign" data-id="${candidate.staffId}" aria-pressed="${selected}">
-    ${avatar(candidate.staffId)}<span class="choice-body"><strong>${escape(staffName(candidate.staffId))}</strong><small>${detail}</small></span>
-    <span class="choice-score">${objective ? `${objective.changed}<small>changed</small>` : '—'}</span></button>`
-}
-
-function renderBackup(entry: Backup, base: Plan): string {
-  const selected = state.condition?.kind === 'decline' && state.condition.blockId === entry.blockId && state.condition.staffId === entry.staffId
-  const addedCritical = entry.objective ? entry.objective.critical - base.objective.critical : 0
-  const line = entry.objective ? (entry.delta === 0 ? 'Covered at the same cost' : reference(entry.objective, base.objective)) : 'Locked assignment'
-  return `<button class="choice backup-choice ${selected ? 'chosen' : ''}" data-action="decline" data-id="${entry.staffId}" aria-pressed="${selected}">
-    ${avatar(entry.staffId)}<span class="choice-body"><strong>${escape(staffName(entry.staffId))}</strong><small class="${addedCritical > 0 ? 'risk-text' : ''}">${line}</small></span><span aria-hidden="true">→</span></button>`
-}
-
-function renderHandoff(roster: Roster, plan: Plan): string {
-  let index = roster.seats.findIndex(seat => seat.id === state.seat)
-  if (index < 0 || roster.seats[index].published === plan.assignments[index]) return ''
-  const seen = new Set<number>()
-  const steps: string[] = []
-  while (index >= 0 && !seen.has(index)) {
-    seen.add(index)
-    const seat = roster.seats[index]
-    const person = plan.assignments[index]
-    if (person === seat.published) break
-    steps.push(`<li><span>${escape(seat.label)}</span><strong class="${person ? '' : 'risk-text'}">${escape(staffName(person))}</strong></li>`)
-    if (!person) break
-    const formerPosts = roster.seats.flatMap((item, former) => item.blockId === seat.blockId && item.published === person ? [former] : [])
-    index = formerPosts.length === 1 ? formerPosts[0] : -1
-  }
-  if (steps.length < 2) return ''
-  return `<section class="handoff" aria-label="Linked changes in this block"><h3>Handoff sequence</h3><ol>${steps.join('')}</ol></section>`
-}
-
-let pendingFocus: { action: string; id?: string } | undefined
-
-function render() {
-  const { roster, base, plan } = state
-  if (!roster || !base || !plan) {
-    workspace.innerHTML = `<div class="loading">${escape(state.error ?? 'Loading roster…')}</div>`
-    workspace.setAttribute('aria-busy', String(state.busy))
-    return
-  }
-  const active = document.activeElement
-  const previousFocus = active instanceof HTMLButtonElement && workspace.contains(active) ? active.dataset : undefined
-  if (previousFocus?.action) pendingFocus = { action: previousFocus.action, id: previousFocus.id }
-  const block = roster.blocks.find(item => item.id === state.block)
-  const targetSeat = roster.seats.find(item => item.id === state.seat)
-  const baseReplacement = targetSeat ? base.assignments[roster.seats.indexOf(targetSeat)] : null
-  const changedInBlock = roster.seats.filter((seat, index) => seat.blockId === state.block && seat.published !== plan.assignments[index]).length
-  const byBlock = new Map(roster.blocks.map(item => [item.id, 0]))
-  roster.seats.forEach((seat, index) => {
-    if (seat.published !== plan.assignments[index]) byBlock.set(seat.blockId, (byBlock.get(seat.blockId) ?? 0) + 1)
-  })
-  const open = plan.objective.critical + plan.objective.regular
-  const absences = roster.absences.filter(item => item.blockId === state.block)
-  const lockAvailable = targetSeat?.published && !absences.some(item => item.staffId === targetSeat.published)
-  const scenario = state.condition?.kind === 'assign' ? `${staffName(state.condition.staffId)} → ${seatName(state.condition.seatId)}`
-    : state.condition?.kind === 'decline' ? `If ${staffName(state.condition.staffId)} can’t come` : 'Minimum-disruption repair'
-  const failed = state.proof?.outcome.status === 'impossible' ? state.proof.outcome.reason : ''
-  workspace.setAttribute('aria-busy', String(state.busy))
-  workspace.innerHTML = `
-    <section class="heading"><div>
-      <p class="overline">${escape(state.origin)}</p><h1>Roster repair</h1>
-      <p class="event-name">${escape(roster.title)}${block ? `<span aria-hidden="true">/</span>${date(block.start)}` : ''}</p>
-    </div><div class="page-actions">
-      <button class="button secondary" data-action="export" ${failed || state.busy ? 'disabled' : ''}><span aria-hidden="true">↓</span> Export</button>
-      <button class="button primary" data-action="absence" ${block ? '' : 'disabled'}><span aria-hidden="true">＋</span> Report absence</button>
-    </div></section>
-    <section class="metrics" aria-label="Roster summary">
-      <div class="metric"><span class="metric-icon coverage" aria-hidden="true">✓</span><div><span>Seats covered</span><strong>${roster.seats.length - open}<em> / ${roster.seats.length}</em></strong></div></div>
-      <div class="metric"><span class="metric-icon moves" aria-hidden="true">⇄</span><div><span>Seats changed</span><strong>${plan.objective.changed}</strong></div></div>
-      <div class="metric"><span class="metric-icon critical" aria-hidden="true">!</span><div><span>Critical vacancies</span><strong class="${plan.objective.critical ? 'risk-text' : ''}">${plan.objective.critical}</strong></div></div>
-      <div class="metric scenario"><span class="scenario-dot ${failed ? 'warning' : ''}" aria-hidden="true"></span><div><span>Viewing</span><strong>${escape(failed ? 'Base repair' : scenario)}</strong></div>${state.condition ? '<button class="button micro" data-action="reset">Reset</button>' : ''}</div>
-    </section>
-    ${state.error || failed ? `<div class="alert" role="alert">${escape(state.error ?? failed)}</div>` : ''}
-    <div class="work-grid">
-      <section class="panel schedule" aria-labelledby="schedule-title">
-        <div class="panel-head"><div><h2 id="schedule-title">Shift board</h2><p>Published assignments and proposed changes</p></div>${changedInBlock ? `<span class="pill changed-pill">${count(changedInBlock, 'change')} in block</span>` : ''}</div>
-        <div class="block-tabs" aria-label="Schedule blocks">${[...roster.blocks].sort((a, b) => a.start.localeCompare(b.start)).map(item => `<button class="block-tab" data-action="block" data-id="${item.id}" aria-pressed="${state.block === item.id}"><strong>${escape(item.label)}${byBlock.get(item.id) ? `<span class="tab-change" title="${count(byBlock.get(item.id)!, 'change')}">${byBlock.get(item.id)}</span>` : ''}</strong><small>${time(item.start)}–${time(item.end)}</small></button>`).join('')}</div>
-        ${absences.length ? `<div class="incident-bar"><span class="incident-dot"></span><strong>${count(absences.length, 'absence')}</strong><div>${absences.map(item => `<button class="absence-chip" data-action="undo-absence" data-id="${item.staffId}" aria-label="Remove absence for ${escape(staffName(item.staffId))}">${escape(staffName(item.staffId))}<span aria-hidden="true">×</span></button>`).join('')}</div></div>` : ''}
-        <div class="table-scroll"><table><thead><tr><th scope="col">Post</th><th scope="col">Published</th><th aria-hidden="true"></th><th scope="col">Repaired</th></tr></thead><tbody>
-          ${roster.seats.map((seat, index) => seat.blockId === state.block ? renderRow(seat, index, plan, roster) : '').join('') || '<tr><td colspan="4" class="empty">No posts in this block.</td></tr>'}
-        </tbody></table></div>
-        <div class="schedule-foot"><span><i></i> Changed assignment</span><span>${plan.objective.changed ? '<button class="text-button" data-action="all-changes">Review all changes</button>' : ''}${targetSeat && lockAvailable ? `<button class="text-button" data-action="lock">${targetSeat.locked ? 'Unlock' : 'Lock'} ${escape(targetSeat.label)}</button>` : ''}</span></div>
-      </section>
-      <aside class="panel analysis" aria-label="Alternatives and proof">
-        <div class="view-tabs" aria-label="Alternatives view"><button data-action="choices" aria-pressed="${state.mode === 'choices'}">Replacements</button><button data-action="backup" aria-pressed="${state.mode === 'backup'}">Backup risk</button></div>
-        <div class="analysis-content"><h2>${escape(state.mode === 'choices' ? (targetSeat?.label ?? 'Replacements') : 'If someone can’t come')}</h2>
-        <p>${escape(state.mode === 'choices' ? 'Compare the best repair for each person.' : 'Check each current assignee’s impact on coverage.')}</p>
-        <div class="choice-list">${state.busy ? '<div class="empty">Calculating…</div>' : state.mode === 'choices' ? state.choices.map(candidate => renderChoice(candidate, base)).join('') || '<div class="empty">No eligible replacements for this post.</div>' : state.backups.map(entry => renderBackup(entry, base)).join('') || '<div class="empty">No active assignments in this block.</div>'}</div>
-        ${state.mode === 'choices' && targetSeat && !targetSeat.locked && baseReplacement ? `<button class="text-button decline" data-action="decline" data-id="${baseReplacement}">What if ${escape(staffName(baseReplacement).split(' ')[0])} can’t come? <span aria-hidden="true">→</span></button>` : ''}
-        </div>
-        ${failed ? '' : renderHandoff(roster, plan)}
-        <div class="proof-box"><span class="proof-icon" aria-hidden="true">◇</span><div><strong>${failed ? 'Infeasibility proof' : 'Optimality proof'}</strong><small>Check the result independently</small></div><button class="button proof-button" data-action="proof" ${state.busy ? 'disabled' : ''}>View proof <span aria-hidden="true">↗</span></button></div>
-      </aside>
-    </div>`
-  if (pendingFocus && (previousFocus || document.activeElement === document.body) && !dialog.open) {
-    const { action, id } = pendingFocus
-    const buttons = [...workspace.querySelectorAll<HTMLButtonElement>('button[data-action]')]
-    const replacement = buttons.find(button => button.dataset.action === action && button.dataset.id === id && !button.disabled)
-      ?? (!state.busy && action === 'decline' ? buttons.find(button => button.dataset.action === 'backup') : undefined)
-    replacement?.focus({ preventScroll: true })
-  }
-  if (!state.busy) pendingFocus = undefined
-}
+const worker = new WorkerClient(() => new SolverWorker())
+const ask = worker.ask.bind(worker)
+let contextVersion = 0
+let proofRequest = 0
 
 function defaultSeat(roster: Roster, preferred: string): Seat | undefined {
   return roster.seats.find(seat => seat.id === preferred)
@@ -234,13 +61,14 @@ function showError(error: unknown) {
 let refreshId = 0
 async function load(input: unknown, origin: string, preserveSeat = false) {
   if (state.busy && state.roster) return
+  contextVersion++
   state.busy = true
   state.error = undefined
   render()
   try {
     const { roster, plan } = await ask('load', { input })
     const seat = defaultSeat(roster, preserveSeat ? state.seat : '')
-    Object.assign(state, { roster, base: plan, plan, origin, mode: 'choices', condition: null, proof: undefined,
+    Object.assign(state, { roster, base: plan, plan, origin, mode: 'choices', condition: null, proof: undefined, exchange: [],
       block: seat?.blockId ?? roster.blocks[0]?.id ?? '', seat: seat?.id ?? '', choices: [], backups: [] })
     state.busy = false
     await updatePanel()
@@ -272,12 +100,14 @@ async function updatePanel() {
 
 async function choose(condition: Condition | null, switchToBackup = false) {
   if (state.busy) return
+  contextVersion++
   state.error = undefined
   state.busy = true
   render()
   try {
-    const proof = await ask('proof', { condition })
+    const { proof, exchange } = await ask('proof', { condition })
     state.proof = proof
+    state.exchange = exchange
     state.condition = condition
     state.plan = proof.outcome.status === 'optimal' ? proof.outcome.plan : state.base
     state.busy = false
@@ -287,6 +117,8 @@ async function choose(condition: Condition | null, switchToBackup = false) {
 }
 
 function openDialog(title: string, content: string) {
+  proofRequest++
+  dialog.classList.toggle('editor-dialog', title === 'Edit roster')
   dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${title}</h2><button class="button icon-button" data-action="close" aria-label="Close">×</button></div>${content}`
   if (!dialog.open) dialog.showModal()
 }
@@ -313,25 +145,35 @@ function csvValue(value: string) {
 
 async function showProof() {
   if (state.busy) return
+  const version = contextVersion
+  const request = ++proofRequest
+  const stillCurrent = () => version === contextVersion && request === proofRequest
   try {
-    const proof = state.proof ?? await ask('proof', { condition: state.condition })
+    const condition = state.condition
+    const proof = state.proof ?? (await ask('proof', { condition })).proof
+    if (!stillCurrent()) return
     const information = await ask('verify', { proof })
+    if (!stillCurrent()) return
     state.proof = proof
     const witness = information.proofKind === 'path' ? 'Shortest exchange cycle'
-      : information.proofKind === 'cut' ? 'Residual reachability cut' : information.proofKind === 'rule' ? 'Input constraint' : 'Optimal base flow'
+      : information.proofKind === 'cut' ? 'Residual reachability cut' : information.proofKind === 'joint-cut' ? 'Joint network capacity cut'
+        : information.proofKind === 'joint-flow' ? 'Joint optimal flow' : ['rule', 'joint-rule'].includes(information.proofKind) ? 'Input constraint' : 'Optimal base flow'
     const summary = proof.outcome.status === 'optimal'
       ? `${proof.outcome.plan.objective.critical} critical vacancies, ${proof.outcome.plan.objective.regular} standard vacancies, ${proof.outcome.plan.objective.changed} seats changed.`
       : proof.outcome.reason
     openDialog('Result verified', `<div class="dialog-body"><p>The verifier checked this result without re-running the solver.</p><dl class="proof-data"><dt>Evidence</dt><dd>${witness}</dd><dt>Flow edges checked</dt><dd>${information.edgesChecked}</dd><dt>Conclusion</dt><dd>${escape(summary)}</dd></dl></div><div class="dialog-actions"><button class="button primary" data-action="get-proof">Download proof JSON</button></div>`)
-  } catch (error) { showError(error) }
+  } catch (error) { if (stillCurrent()) showError(error) }
 }
 
 function switchBlock(blockId: string) {
+  contextVersion++
   state.block = blockId
   state.seat = state.roster?.seats.find(seat => seat.blockId === blockId)?.id ?? ''
 }
 
 function clearCondition() {
+  contextVersion++
+  state.exchange = []
   state.condition = null
   state.plan = state.base
   state.proof = undefined
@@ -357,10 +199,61 @@ function showChanges() {
   openDialog('All proposed changes', `<div class="dialog-body change-list">${changed || '<p>This repair leaves the published roster as it is.</p>'}</div>`)
 }
 
+let editor: ReturnType<typeof createEditor> | undefined
+let jointActions: AtomicCondition[] = []
+
+function showJoint(kind: AtomicCondition['kind'] = 'decline') {
+  const roster = state.roster!
+  const opt = (id: string, name: string, selected = false) => `<option value="${id}" ${selected ? 'selected' : ''}>${escape(name)}</option>`
+  const items = jointActions.map((action, index) => {
+    const place = action.kind === 'assign' ? seatName(action.seatId) : roster.blocks.find(block => block.id === action.blockId)?.label ?? action.blockId
+    return `<li><span>${action.kind === 'assign' ? 'Require' : 'Remove'} ${escape(staffName(action.staffId))} · ${escape(place)}</span><button class="text-button" data-action="joint-remove" data-id="${index}" aria-label="Remove condition ${index + 1}">Remove</button></li>`
+  })
+  openDialog('Joint scenario', `<div class="dialog-body joint-body"><p>Test multiple decisions together against the same published roster.</p><form id="joint-action">
+    <label for="joint-kind">Condition</label><select id="joint-kind" name="kind"><option value="decline" ${kind === 'decline' ? 'selected' : ''}>Unavailable for a block</option><option value="assign" ${kind === 'assign' ? 'selected' : ''}>Require an assignment</option></select>
+    <label for="joint-person">Staff</label><select id="joint-person" name="staffId">${roster.staff.map(person => opt(person.id, person.name)).join('')}</select>
+    <div id="joint-block-field" ${kind === 'assign' ? 'hidden' : ''}><label for="joint-block">Block</label><select id="joint-block" name="blockId">${roster.blocks.map(block => opt(block.id, block.label, block.id === state.block)).join('')}</select></div>
+    <div id="joint-seat-field" ${kind === 'decline' ? 'hidden' : ''}><label for="joint-seat">Post</label><select id="joint-seat" name="seatId">${roster.seats.map(seat => opt(seat.id, `${roster.blocks.find(block => block.id === seat.blockId)?.label} · ${seat.label}`, seat.id === state.seat)).join('')}</select></div>
+    <button class="button secondary" type="submit" ${jointActions.length >= limits.joint ? 'disabled' : ''}>Add condition</button></form>
+    ${items.length ? `<ol class="joint-list">${items.join('')}</ol>` : ''}<p id="joint-error" role="alert"></p></div>
+    <div class="dialog-actions"><button class="button primary" data-action="joint-apply" ${jointActions.length < 2 ? 'disabled' : ''}>Check joint scenario</button></div>`)
+}
+
+dialog.addEventListener('change', event => {
+  const control = event.target
+  if (!(control instanceof HTMLSelectElement) || control.id !== 'joint-kind') return
+  dialog.querySelector<HTMLElement>('#joint-seat-field')!.hidden = control.value !== 'assign'
+  dialog.querySelector<HTMLElement>('#joint-block-field')!.hidden = control.value !== 'decline'
+})
+
 app.addEventListener('submit', event => {
-  if (!(event.target instanceof HTMLFormElement) || event.target.id !== 'absence-form' || !state.roster) return
+  const form = event.target
+  if (!(form instanceof HTMLFormElement) || !state.roster) return
   event.preventDefault()
-  const staffId = String(new FormData(event.target).get('person'))
+  if (form.id === 'roster-editor' && editor) {
+    try {
+      const roster = parseRoster(editor.input(form))
+      dialog.close()
+      void load(roster, 'Edited roster', true)
+    } catch (error) { dialog.querySelector<HTMLElement>('#editor-error')!.textContent = (error as Error).message }
+    return
+  }
+  if (form.id === 'joint-action') {
+    const values = new FormData(form)
+    const kind = String(values.get('kind')) as AtomicCondition['kind']
+    const staffId = String(values.get('staffId'))
+    const candidate = kind === 'assign' ? { kind, staffId, seatId: String(values.get('seatId')) }
+      : { kind, staffId, blockId: String(values.get('blockId')) }
+    try {
+      const action = parseCondition(candidate, state.roster) as AtomicCondition
+      if (jointActions.some(existing => JSON.stringify(existing) === JSON.stringify(action))) throw new Error('This condition is already in the scenario.')
+      jointActions.push(action)
+      showJoint(kind)
+    } catch (error) { dialog.querySelector<HTMLElement>('#joint-error')!.textContent = (error as Error).message }
+    return
+  }
+  if (form.id !== 'absence-form') return
+  const staffId = String(new FormData(form).get('person'))
   dialog.close()
   void load({ ...state.roster, absences: [...state.roster.absences, { staffId, blockId: state.block }] }, state.origin, true)
 })
@@ -377,11 +270,29 @@ app.addEventListener('click', event => {
       break
     case 'example': dialog.close(); void load(examples[Number(id)].value, 'Sample scenario'); break
     case 'import': document.querySelector<HTMLInputElement>('#roster-file')!.click(); break
+    case 'editor':
+      if (!state.busy && state.roster) { editor = createEditor(state.roster); openDialog('Edit roster', editor.markup()) }
+      break
+    case 'editor-section': case 'editor-add': case 'editor-remove': {
+      const editForm = dialog.querySelector<HTMLFormElement>('#roster-editor')
+      if (editor && editForm) { editor.change(editForm, action, id); openDialog('Edit roster', editor.markup()) }
+      break
+    }
+    case 'template': download('roster-template.json', JSON.stringify(template, null, 2)); break
+    case 'schema': download('roster.schema.json', JSON.stringify(schema, null, 2)); break
     case 'verify-file': document.querySelector<HTMLInputElement>('#proof-file')!.click(); break
     case 'seat': if (state.busy) break; state.seat = id; state.mode = 'choices'; clearCondition(); void updatePanel(); break
     case 'block': if (state.busy) break; switchBlock(id); void updatePanel(); break
     case 'choices': if (state.busy) break; state.mode = 'choices'; void updatePanel(); break
     case 'backup': if (state.busy) break; state.mode = 'backup'; void updatePanel(); break
+    case 'joint':
+      if (!state.busy && state.roster?.staff.length) {
+        jointActions = state.condition?.kind === 'joint' ? [...state.condition.actions] : []
+        showJoint()
+      }
+      break
+    case 'joint-remove': jointActions.splice(Number(id), 1); showJoint(); break
+    case 'joint-apply': dialog.close(); void choose({ kind: 'joint', actions: [...jointActions] }); break
     case 'assign': void choose({ kind: 'assign', seatId: state.seat, staffId: id }); break
     case 'decline': void choose({ kind: 'decline', blockId: state.block, staffId: id }, true); break
     case 'reset': void choose(null); break
@@ -392,6 +303,7 @@ app.addEventListener('click', event => {
     case 'lock':
       if (state.roster) void load({ ...state.roster, seats: state.roster.seats.map(seat => seat.id === state.seat ? { ...seat, locked: !seat.locked } : seat) }, state.origin, true)
       break
+    case 'cancel': contextVersion++; worker.cancel(); break
     case 'proof': void showProof(); break
     case 'all-changes': showChanges(); break
     case 'get-proof': if (state.proof) download('rosterdelta-proof.json', JSON.stringify(state.proof, null, 2)); break
