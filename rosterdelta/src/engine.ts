@@ -45,7 +45,6 @@ export class Engine {
     this.plan = extractPlan(this.roster, this.graph, this.base.flow)
   }
 
-  // Stryker disable all: the cache policy changes runtime only. Every cached tree is exact for the same base.
   private tree(source: number) {
     const cached = this.paths.get(source)
     if (cached) {
@@ -58,7 +57,6 @@ export class Engine {
     if (this.paths.size > 48) this.paths.delete(this.paths.keys().next().value!)
     return result
   }
-  // Stryker restore all
 
   private query(condition: AtomicCondition | null) {
     const constraint = resolve(this.graph, this.roster, this.base, condition)

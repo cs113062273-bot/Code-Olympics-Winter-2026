@@ -77,3 +77,33 @@ jobs:
         working-directory: ${{ steps.app.outputs.directory }}
         env:
           ROSTERDELTA_BUNDLED_CHROMIUM: '1'
+  mutation:
+    name: Stryker mutation score
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate project
+        id: app
+        shell: bash
+        run: |
+          if [ -f rosterdelta/package.json ]; then
+            echo 'directory=rosterdelta' >> "$GITHUB_OUTPUT"
+          else
+            echo 'directory=.' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ${{ steps.app.outputs.directory }}/package-lock.json
+      - run: npm ci
+        working-directory: ${{ steps.app.outputs.directory }}
+      - name: Run every scored mutant (fails below 95%)
+        run: npx stryker run --concurrency 4 --reporters clear-text,progress,json
+        working-directory: ${{ steps.app.outputs.directory }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: ${{ steps.app.outputs.directory }}/reports/mutation/mutation.json

@@ -25,7 +25,9 @@ Each table cell gives the p50 / p95 time, in milliseconds, to answer one roster'
 
 On the 240-seat workload, residual queries answered the median batch about 129 times faster than full re-solves. Adding the 57.9 ms median base solve still leaves about a 19-fold difference. Proof checking costs more than the residual query, because the verifier inspects every residual arc for each proof rather than sharing a tree. It remains about nine times faster than a full re-solve on the largest workload. Greedy replacement is the fastest method, but its objective differed from the optimum on 918 conditions (37%).
 
-Proofs from the residual method had a median size of 25.0 kB, a p95 of 98.3 kB and a maximum of 99.1 kB. Peak working sets were 293 MiB for the residual process, which holds every proof for the verification pass, 351 MiB for full re-solves, 357 MiB for verification, 218 MiB for CP-SAT and 93 MiB for greedy. These figures include the Node or Python runtime.
+Of the 104 rosters, 92 are synthetic and 12 are projections of a public benchmark instance. The comparison establishes exactness and speed on these inputs. It does not measure how schedulers use the tool at a live event.
+
+Proofs from the residual method had a median size of 25.0 kB, a p95 of 98.3 kB and a maximum of 99.1 kB. Peak working sets were 293 MiB for the residual process, which keeps each roster's base flow and up to 48 cached shortest-path trees and appends each batch's proofs to an NDJSON file for the verification pass, 351 MiB for full re-solves, 357 MiB for verification, 218 MiB for CP-SAT and 93 MiB for greedy. These figures include the Node or Python runtime.
 
 ## Coverage and runtime
 
@@ -45,7 +47,7 @@ Counts are totals across each suite. Each input starts from the same published a
 | Synthetic, 200 staff, 240 seats | 57.9 / 70.4 ms | 3.94 / 4.48 ms | 6.73 / 11.9 ms |
 | Instance 8 projection | 3.15 / 4.09 ms | 0.52 / 0.64 ms | 0.85 / 1.37 ms |
 
-The timings exclude Node startup, file I/O and browser rendering. The base column includes parsing, graph construction and the solver. The last column includes creating and checking the proof. Quantiles use the nearest-rank method on fixed seeds. The test suite also runs the full 300 staff × 24 blocks × 500 seats limit, with 300 candidates for one seat.
+The timings exclude Node startup, file I/O and browser rendering. The base column includes parsing, graph construction and the solver. The last column includes creating and checking the proof. Quantiles use the nearest-rank method on fixed seeds. The test suite also runs the full 300 staff × 24 blocks × 500 seats limit (158,500 residual edges). On the development machine the base solve took 1.3 s, the 300-candidate shortlist 19 ms, one proof (476 kB) 107 ms, backup risk for all 21 seats of one block 311 ms, and a three-condition joint scenario with a checked joint-flow proof 1.3 s. The Ubuntu CI run, with coverage instrumentation, took 7.7 s for the base solve. The browser check loads the same roster in the offline workbench, cancels one load to confirm the previous roster survives, then completes the load and backup risk within the 20-second worker limit.
 
 ## Independent validation
 
@@ -56,12 +58,12 @@ The timings exclude Node startup, file I/O and browser rendering. The base colum
 | Malformed roster fuzzing | 12,000 inputs over 20 corruption families, plus exact error messages for each field rule | All rejected with an `Error` |
 | Proof tampering | 1,200 correlated edits to flows, potentials, claims, paths and joint flows, plus targeted forgeries of cuts, labels and cycles | None accepted |
 | Metamorphic checks | ID renaming, reordering of every list, tightened constraints and residual answers compared with fresh re-solves | Objectives invariant; tightening never improves the objective |
-| Branch coverage (`npm run test:coverage`, enforced at 95%) | Solver, network, verifier, domain and roster checker | 100% of lines, 99.74% of branches |
-| Mutation testing (`npm run test:mutation`, fails below 95%) | 761 scored mutants of the same modules | All 761 detected (score 100%) |
+| Branch coverage (`npm run test:coverage`, enforced at 95%) | Solver, network, verifier, domain and roster checker | 100% of lines, branches and functions |
+| Mutation testing (`npm run test:mutation`, fails below 95%, also a CI job) | 769 scored mutants of the same modules | All 769 detected, 733 by a failing test and 36 by timeout (score 100%) |
 | Offline Chromium | Built HTML with mouse and keyboard, a stale-proof race, JSON/CSV/proof round trips, editor, schema, cross-block exchange, joint scenario and axe-core | Passes |
-| GitHub Actions | Ubuntu and macOS on Node 22, Windows on Node 24, the compiled CLI on Node 20, and a separate Chromium job | Configured in `.github/workflows/precision.yml` |
+| GitHub Actions | Ubuntu and macOS on Node 22, Windows on Node 24, the compiled CLI on Node 20, a separate Chromium job and a full Stryker job that uploads its JSON report | Configured in `.github/workflows/precision.yml` |
 
-Stryker reports 484 more mutants as compile errors, which TypeScript rejects. It also ignores 47 mutants that the source annotates inline. These change only speed (the shortest-path cache, early exits, stale heap entries) or the order of equal heap keys, or they alter checks that cannot be reached because the code path always supplies a valid value. The mutation run uses a reduced sample of the suite so that each mutant finishes within its time limit.
+Stryker reports 488 more mutants as compile errors, which TypeScript rejects. It also ignores 35 mutants that the source annotates inline, each with its reason. These change only speed (early exits, stale heap entries) or the order of equal heap keys, or they alter checks that cannot be reached because the code path always supplies a valid value. The shortest-path cache carries no exclusion: a test drives it through eviction and reuse, compares every answer with a cache-free reference, checks that a hit refreshes recency without evicting, and confirms that swapping cached trees between sources changes the answers. The mutation run uses a reduced sample of the suite so that each mutant finishes within its time limit. It takes about 8.5 minutes with ten workers on the development machine.
 
 The enumeration oracle does not use the production parser, flow model or scalar cost. It enumerates every assignment and compares the objective tuple lexicographically. The CP-SAT model independently encodes seats as Boolean choices with per-person, per-block and lock constraints. `src/check-roster.ts` re-derives the objective and all roster rules from the human-readable plan, so the verifier does not depend only on the graph it shares with the solver.
 

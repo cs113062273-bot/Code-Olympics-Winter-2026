@@ -8,6 +8,7 @@ import type { Proof } from '../src/engine.ts'
 import { Engine } from '../src/engine.ts'
 import { explainExchange } from '../src/exchange.ts'
 import { verify } from '../src/verify.ts'
+import { denseRoster } from '../scripts/dense-roster.ts'
 
 const mutationSample = process.env.ROSTERDELTA_MUTATION_SAMPLE === '1'
 function fixture(name: string): Roster {
@@ -137,18 +138,9 @@ test('12,000 malformed roster inputs fail safely throughout the model contract',
   }
 })
 
-test('maximum dense model handles 300 staff, 24 blocks and 500 seats', { skip: mutationSample }, () => {
-  const day = 86_400_000
-  const blocks = Array.from({ length: 24 }, (_, index) => ({ id: `b${index}`, label: `Block ${index + 1}`,
-    start: new Date(Date.UTC(2026, 11, 1) + index * day).toISOString().replace('.000Z', 'Z'),
-    end: new Date(Date.UTC(2026, 11, 1) + (index + 1) * day).toISOString().replace('.000Z', 'Z') }))
-  const staff = Array.from({ length: 300 }, (_, index) => ({ id: `p${index}`, name: `Staff ${index}`, skills: ['general'], maxShifts: 24,
-    blocks: blocks.map(block => block.id) }))
-  const seats = Array.from({ length: 500 }, (_, index) => ({ id: `s${index}`, label: `Post ${index}`, blockId: blocks[index % blocks.length].id,
-    critical: index % 7 === 0, skill: 'general', published: `p${Math.floor(index / blocks.length)}`, locked: false }))
-  const input: Roster = { version: 1, title: 'Dense maximum roster', blocks, staff, seats, absences: [] }
+test('maximum dense model handles 300 staff, 24 blocks and 500 seats, including backups and joint conditions', { skip: mutationSample }, () => {
   const begin = performance.now()
-  const engine = new Engine(input)
+  const engine = new Engine(denseRoster())
   const solved = performance.now()
   assert.deepEqual(engine.plan.objective, { critical: 0, regular: 0, changed: 0 })
   assert.equal(engine.choices('s0').length, 300)
@@ -158,5 +150,18 @@ test('maximum dense model handles 300 staff, 24 blocks and 500 seats', { skip: m
   assert.equal(checked.outcome.status, 'optimal')
   assert.equal(checked.outcome.plan.objective.changed, 2)
   assert.ok(checked.edgesChecked >= 150_000)
-  console.log(`Maximum dense: ${checked.edgesChecked} edges, base ${(solved - begin).toFixed(1)} ms, shortlist ${(shortlist - solved).toFixed(1)} ms, proof ${Buffer.byteLength(JSON.stringify(proof))} bytes`)
+  const proved = performance.now()
+  const backups = engine.backups('b0')
+  assert.equal(backups.length, engine.roster.seats.filter(seat => seat.blockId === 'b0').length)
+  assert.ok(backups.every(backup => backup.blocked === false && backup.delta === 1))
+  const covered = performance.now()
+  const joint = engine.prove({ kind: 'joint', actions: [refuse('b0', 'p0'), refuse('b0', 'p1'), force('s1', 'p0')] })
+  assert.equal(joint.witness.kind, 'joint-flow')
+  assert.deepEqual(verify(joint).outcome, joint.outcome)
+  assert.equal(joint.outcome.status, 'optimal')
+  assert.equal(joint.outcome.plan.assignments[1], 'p0')
+  assert.ok(!joint.outcome.plan.assignments.some((staffId, index) => engine.roster.seats[index].blockId === 'b0' && ['p0', 'p1'].includes(staffId!)))
+  const jointDone = performance.now()
+  const ms = (from: number, to: number) => `${(to - from).toFixed(1)} ms`
+  console.log(`Maximum dense: ${checked.edgesChecked} edges, base ${ms(begin, solved)}, shortlist ${ms(solved, shortlist)}, proof ${Buffer.byteLength(JSON.stringify(proof))} bytes in ${ms(shortlist, proved)}, ${backups.length} backups ${ms(proved, covered)}, joint ${ms(covered, jointDone)}`)
 })

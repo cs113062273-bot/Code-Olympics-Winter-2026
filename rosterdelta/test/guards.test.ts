@@ -196,3 +196,30 @@ test('verifier rejects bounded-integer, cut, claim, label and cycle forgeries wi
   }
   assert.throws(() => verify(looped), exactly('Path must close one simple residual cycle.'))
 })
+
+test('shortest-path cache returns the tree of the requested source through eviction and reuse', () => {
+  const blocks = ['b0', 'b1', 'b2', 'b3'].map((id, index) => ({ id, label: id, start: `2026-12-1${index}T09:00:00Z`, end: `2026-12-1${index}T17:00:00Z` }))
+  const skills = ['audio', 'light', 'desk']
+  const staff = Array.from({ length: 90 }, (_, index) => ({ id: `p${index}`, name: `P ${index}`, skills: [...new Set([skills[index % 3], skills[(index * 2 + 1) % 3]])],
+    maxShifts: 1 + (index % 3), blocks: blocks.filter((_, block) => (index + block) % 5 !== 0).map(block => block.id) }))
+  const seats = Array.from({ length: 120 }, (_, index) => ({ id: `s${index}`, label: `S ${index}`, blockId: blocks[index % 4].id, critical: index % 5 === 0,
+    skill: skills[index % 3], published: index % 6 === 0 ? null : `p${(index * 11) % 90}`, locked: false }))
+  const input = { version: 1, title: 'Cache', blocks, staff, seats, absences: [] }
+  const reference = new Engine(input)
+  const referenceCache = (reference as unknown as { paths: Map<number, unknown> }).paths
+  const fresh = new Map(seats.map(seat => { referenceCache.clear(); return [seat.id, reference.choices(seat.id)] }))
+  const shared = new Engine(input)
+  const order = [...seats, ...seats.slice().reverse(), ...seats.filter((_, index) => index % 3 === 0)]
+  for (const seat of order) assert.deepEqual(shared.choices(seat.id), fresh.get(seat.id), seat.id)
+  const cache = (shared as unknown as { paths: Map<number, unknown> }).paths
+  assert.equal(cache.size, 48)
+  const before = [...cache.keys()]
+  shared.choices(order.at(-40)!.id)
+  const after = [...cache.keys()]
+  assert.deepEqual(after.toSorted(), before.toSorted(), 'a cache hit must not evict')
+  assert.notDeepEqual(after, before, 'a cache hit must refresh recency')
+  const keys = [...cache.keys()], values = [...cache.values()]
+  keys.forEach((key, index) => cache.set(key, values[(index + 1) % values.length]))
+  const recent = order.slice(-12).reverse()
+  assert.ok(recent.some(seat => JSON.stringify(shared.choices(seat.id)) !== JSON.stringify(fresh.get(seat.id))), 'misplaced trees must change answers')
+})

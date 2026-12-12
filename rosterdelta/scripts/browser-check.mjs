@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { denseRoster } from './dense-roster.ts'
 
 const require = createRequire(import.meta.url)
 const root = new URL('../', import.meta.url)
@@ -166,8 +167,24 @@ try {
   assert.match(await metrics.innerText(), /Critical vacancies\s+1/)
   await button('View proof').click()
   await dialog.getByText('Joint optimal flow').waitFor()
+  await button('Close').click()
+  const dense = { name: 'dense.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(denseRoster())) }
+  await page.locator('#roster-file').setInputFiles(dense)
+  await button('Cancel calculation').click()
+  await ready()
+  await page.getByText('Calculation canceled', { exact: false }).waitFor()
+  await page.getByText('Winter Showcase', { exact: false }).first().waitFor()
+  const denseStart = Date.now()
+  await page.locator('#roster-file').setInputFiles(dense)
+  await page.getByText('Dense maximum roster', { exact: false }).first().waitFor({ timeout: 20_000 })
+  await ready()
+  const denseLoad = Date.now() - denseStart
+  await button('Backup risk').click()
+  await ready()
+  assert.equal(await page.getByText('time limit', { exact: false }).count(), 0)
+  console.log(`Offline Chromium: 300 staff, 24 blocks and 500 seats loaded in ${denseLoad} ms after one canceled load; backup risk completed.`)
   assert.deepEqual(errors, [])
-  console.log('Offline Chromium: decisions, keyboard, proof race and verification, CSV, editor, schema, cross-block exchange, joint conditions, and axe checks passed.')
+  console.log('Offline Chromium: decisions, keyboard, proof race and verification, CSV, editor, schema, cross-block exchange, joint conditions, maximum-size cancel and load, and axe checks passed.')
 } finally {
   await browser.close()
   await rm(join(artifacts, 'proof.json'), { force: true })
