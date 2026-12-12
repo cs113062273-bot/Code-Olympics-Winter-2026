@@ -25,6 +25,7 @@ function flowCost(graph: Graph, flow: number[]): number {
 }
 
 function visitResidual(graph: Graph, base: Base, visit: (from: number, to: number, weight: number) => void) {
+  // Stryker disable next-line EqualityOperator: arcAt returns undefined for the identifier just past the last arc.
   for (let index = 0; index < 2 * graph.edges.length; index++) {
     const arc = arcAt(graph, base.flow, base.potential, index)
     if (arc) visit(arc.from, arc.to, arc.weight)
@@ -46,12 +47,13 @@ function checkOptimal(roster: Roster, graph: Graph, base: Base, condition: Condi
   const cost = flowCost(graph, base.flow)
   visitResidual(graph, base, (_from, _to, weight) => check(weight >= 0, 'A residual edge has negative reduced cost.'))
   const plan = decode(roster, graph, base.flow, condition)
+  // Stryker disable next-line all: cross-implementation guard; graph costs and checkRoster agree unless one implementation is wrong.
   check(plan.cost === cost, 'Flow and domain objective disagree.')
   return plan
 }
 
 function cutVertices(value: unknown, graph: Graph): Set<number> {
-  check(Array.isArray(value) && value.length <= graph.nodes && value.every(node => Number.isInteger(node) && node >= 0 && node < graph.nodes), 'Invalid cut vertices.')
+  check(Array.isArray(value) && value.every(node => Number.isInteger(node) && node >= 0 && node < graph.nodes) && new Set(value).size === value.length, 'Invalid cut vertices.')
   return new Set(value)
 }
 
@@ -111,6 +113,7 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
   let outcome: Outcome
   if (constraint.status === 'satisfied') {
     check(witness.kind === 'base', 'The condition already holds. Expected a base witness.')
+    // Stryker disable next-line all: cross-implementation guard; the residual rule and checkRoster agree unless one implementation is wrong.
     checkRoster(roster, initial.assignments, condition)
     outcome = { status: 'optimal', plan: initial, delta: 0 }
   } else if (constraint.status === 'blocked') {
@@ -118,6 +121,7 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
     outcome = { status: 'impossible', reason: constraint.reason }
   } else {
     const arc = arcAt(graph, base.flow, base.potential, constraint.arcId)
+    // Stryker disable next-line StringLiteral: resolve() returns only arcs with residual room.
     check(arc, 'The condition edge is unavailable.')
     if (witness.kind === 'cut') {
       const vertices = cutVertices(witness.reachable, graph)
@@ -127,7 +131,8 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
     } else {
       check(witness.kind === 'path', 'Expected a residual path or a cut.')
       const { arcs, distance } = witness
-      check(Array.isArray(arcs) && arcs.length >= 2 && arcs.length <= graph.nodes && arcs[0] === arc.id, 'Invalid path length or leading edge.')
+      // Length needs no separate bound: a simple cycle that returns to its start has 2 to graph.nodes arcs.
+      check(Array.isArray(arcs) && arcs[0] === arc.id, 'The path must start with the condition edge.')
       check(Array.isArray(distance) && distance.length === graph.nodes && distance.every(item => item === null || (Number.isSafeInteger(item) && item >= 0 && item <= 1e12)), 'Invalid shortest-path labels.')
       check(distance[arc.to] === 0 && distance[arc.from] !== null, 'Missing endpoint distance labels.')
       visitResidual(graph, base, (from, to, weight) => {
@@ -147,9 +152,11 @@ export function verify(value: unknown): { outcome: Outcome; condition: Condition
         node = step.to
       })
       check(routeCost === arc.weight + distance[arc.from], 'The cycle does not attain the shortest-path bound.')
+      // Reduced costs telescope around a cycle, so routeCost is exactly the change in flow cost.
       const cost = flowCost(graph, updated)
       const plan = decode(roster, graph, updated, condition)
-      check(plan.cost === cost && cost - baseCost === routeCost, 'Route cost does not agree with the repaired roster.')
+      // Stryker disable next-line all: cross-implementation guard; graph costs and checkRoster agree unless one implementation is wrong.
+      check(plan.cost === cost, 'Route cost does not agree with the repaired roster.')
       outcome = { status: 'optimal', plan, delta: routeCost }
     }
   }

@@ -75,7 +75,7 @@ export function extractPlan(roster: Roster, graph: Graph, flow: number[]) {
 }
 
 export function arcAt(graph: Graph, flow: number[], potential: number[], arcId: number): ResidualArc | undefined {
-  if (!Number.isSafeInteger(arcId) || arcId < 0) return undefined
+  if (!Number.isSafeInteger(arcId)) return undefined
   const index = Math.floor(arcId / 2)
   const edge = graph.edges[index]
   if (!edge) return undefined
@@ -125,7 +125,7 @@ export function restrictGraph(roster: Roster, graph: Graph, base: Base, actions:
       declined.add(pair(action.staffId, action.blockId))
     } else {
       const previous = forced.get(action.seatId)
-      if (previous !== undefined && previous !== action.staffId) return { reason: `Multiple people are required in the same seat (${action.seatId}).` }
+      if (previous !== undefined) return { reason: `Multiple people are required in the same seat (${action.seatId}).` }
       forced.set(action.seatId, action.staffId)
     }
   }

@@ -41,9 +41,12 @@ def cp_sat(input_path):
         start = perf_counter()
         results.append([reference(batch['roster'], action) for action in batch['actions']])
         times.append((perf_counter() - start) * 1000)
-    times.sort()
-    percentiles = [round(times[math.ceil(p * len(times)) - 1], 3) for p in (.5, .95)]
-    print(json.dumps({'method': 'cp-sat', 'results': results, 'milliseconds': percentiles, 'peakMiB': peak_memory()}))
+    print(json.dumps({'method': 'cp-sat', 'results': results, 'durations': times, 'milliseconds': quantiles(times), 'peakMiB': peak_memory()}))
+
+
+def quantiles(values):
+    ordered = sorted(values)
+    return [round(ordered[math.ceil(p * len(ordered)) - 1], 3) for p in (.5, .95)]
 
 
 def main():
@@ -61,13 +64,21 @@ def main():
         methods.append(json.loads(subprocess.check_output([sys.executable, __file__, '--cp-sat', incoming], cwd=root, encoding='utf-8')))
     known = methods[0]['results']
     count = sum(len(batch['actions']) for batch in batches)
+    suites = sorted({batch['suite'] for batch in batches})
     for method in methods:
+        durations = method.pop('durations')
+        # Each duration covers one roster's whole batch of conditions, measured after the base solve.
+        method['bySuite'] = {suite: {'batchMs': quantiles([d for d, b in zip(durations, batches) if b['suite'] == suite]),
+                                     'totalMs': round(sum(d for d, b in zip(durations, batches) if b['suite'] == suite), 1)}
+                             for suite in suites}
         actual = method.pop('results')
         assert len(actual) == len(known) and all(len(a) == len(b) for a, b in zip(actual, known))
         method['agreement'] = sum(a == b for row_a, row_b in zip(actual, known) for a, b in zip(row_a, row_b))
         if method['method'] != 'greedy':
             assert method['agreement'] == count, method
-    print(json.dumps({'rosters': len(batches), 'scenarios': count, 'suites': sorted({batch['suite'] for batch in batches}),
+    print(json.dumps({'rosters': len(batches), 'scenarios': count,
+                      'suites': {suite: {'rosters': sum(b['suite'] == suite for b in batches),
+                                         'scenarios': sum(len(b['actions']) for b in batches if b['suite'] == suite)} for suite in suites},
                       'methods': methods}, indent=2))
 
 

@@ -142,7 +142,7 @@ test('verifier rejects suboptimal feasible flows, false bounds, short cuts, and 
   assert.equal(arcAt(graph, conditional.base.flow, conditional.base.potential, -.5), undefined)
   assert.equal(arcAt(graph, conditional.base.flow, conditional.base.potential, 1e6), undefined)
   const badPath: Array<[PropertyKey[], unknown, string]> = [
-    [['witness', 'kind'], 'base', 'Expected a residual path or a cut.'], [['witness', 'arcs'], [], 'Invalid path length or leading edge.'],
+    [['witness', 'kind'], 'base', 'Expected a residual path or a cut.'], [['witness', 'arcs'], [], 'The path must start with the condition edge.'],
     [['witness', 'distance'], [], 'Invalid shortest-path labels.'], [['witness', 'distance', lead.to], -1, 'Invalid shortest-path labels.'],
     [['witness', 'distance', lead.to], .25, 'Invalid shortest-path labels.'], [['witness', 'distance', lead.to], 10 ** 13, 'Invalid shortest-path labels.'],
     [['witness', 'distance', lead.to], 1, 'Missing endpoint distance labels.'], [['witness', 'distance', lead.from], null, 'Missing endpoint distance labels.'],

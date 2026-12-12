@@ -20,15 +20,15 @@ function block(day: number, id = `b${day}`): Block {
   return { id, label: `Day ${day + 1}`, start: instant(dayStart), end: instant(dayStart + 86_400_000) }
 }
 
-function synthetic(seed: number, staffCount: number): Roster {
+function synthetic(seed: number, staffCount: number, blockCount = 4, seatsPerBlock = 18): Roster {
   const rng = randomFor(seed)
-  const blocks = Array.from({ length: 4 }, (_, day) => block(day))
+  const blocks = Array.from({ length: blockCount }, (_, day) => block(day))
   const skills = Array.from({ length: 8 }, (_, index) => `role-${index}`)
   const staff = Array.from({ length: staffCount }, (_, index) => ({
     id: `p${index}`, name: `Staff ${index + 1}`, skills: skills.filter(() => rng(100) < 28),
-    blocks: blocks.filter(() => rng(100) < 88).map(item => item.id), maxShifts: 1 + rng(4),
+    blocks: blocks.filter(() => rng(100) < 88).map(item => item.id), maxShifts: 1 + rng(blockCount),
   }))
-  const seats = blocks.flatMap(item => Array.from({ length: 18 }, (_, index) => ({
+  const seats = blocks.flatMap(item => Array.from({ length: seatsPerBlock }, (_, index) => ({
     id: `${item.id}-s${index}`, label: `Post ${index + 1}`, blockId: item.id,
     skill: skills[index % skills.length], critical: index % 5 === 0, published: null, locked: false,
   })))
@@ -129,6 +129,7 @@ export function benchmarkInputs() {
   const inputs = [
   { suite: 'Synthetic, 100 staff and 72 seats', rosters: Array.from({ length: 40 }, (_, i) => incident(synthetic(301 + i, 100), 913 + i)) },
   { suite: 'Synthetic, 24 staff and 72 seats', rosters: Array.from({ length: 40 }, (_, i) => incident(synthetic(701 + i, 24), 431 + i)) },
+  { suite: 'Synthetic, 200 staff and 240 seats', rosters: Array.from({ length: 12 }, (_, i) => incident(synthetic(1201 + i, 200, 12, 20), 1601 + i)) },
   ]
   if (projected) inputs.push({ suite: 'Instance 8 projected, 30 staff', rosters: Array.from({ length: 12 }, (_, i) => incident(projection(projected, i * 2), 510 + i)) })
   return inputs

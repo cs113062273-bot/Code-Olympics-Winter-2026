@@ -18,7 +18,3 @@ npm run build
 ```
 
 The source suite runs on Node.js 22.18 and later. The compiled CLI in `dist/cli` also runs on Node.js 20. The standalone HTML runs in a Chromium browser without a local server. [GitHub Actions](https://github.com/cs113062273-bot/Code-Olympics-Winter-2026/actions/workflows/precision.yml)
-
-## Submission record
-
-The contestant has stated that the organizer explicitly authorized early development. The original development dates and commits are retained. The [official event page](https://codeolympics.com/winter-2026/#timeline) schedules the detailed submission brief for December 14, 2026.

@@ -12,7 +12,7 @@ const objective = (result: Outcome): Objective | null => result.status === 'opti
 const quantile = (values: number[], percentile: number) => +[...values].sort((a, b) => a - b)[Math.ceil(values.length * percentile) - 1].toFixed(3)
 
 function batches(): Batch[] {
-  return benchmarkInputs().flatMap(({ suite, rosters }) => rosters.slice(0, 5).map(roster => {
+  return benchmarkInputs().flatMap(({ suite, rosters }) => rosters.map(roster => {
     const engine = new Engine(roster)
     const affected = roster.seats.filter(seat => roster.absences.some(absence => absence.staffId === seat.published && absence.blockId === seat.blockId))
     // Fix the set before timing. Both feasible and constrained-out cases are shared by all methods.
@@ -54,7 +54,7 @@ async function main() {
       }
     }
   }
-  console.log(JSON.stringify({ method, results, milliseconds: [quantile(durations, .5), quantile(durations, .95)],
+  console.log(JSON.stringify({ method, results, durations, milliseconds: [quantile(durations, .5), quantile(durations, .95)],
     peakMiB: +(process.resourceUsage().maxRSS / 1024).toFixed(2),
     proofBytes: sizes.length ? [quantile(sizes, .5), quantile(sizes, .95), Math.max(...sizes)] : null }))
 }
