@@ -26,7 +26,9 @@ try {
         Object.defineProperty(this, 'onmessage', { set: handler => {
           this.addEventListener('message', event => {
             if (!this.held.delete(event.data.id)) { handler(event); return }
-            window.rosterdeltaReleaseProof = () => handler(event)
+            const queue = window.rosterdeltaHeldReplies ??= []
+            queue.push(() => handler(event))
+            window.rosterdeltaReleaseProof = () => { for (const release of queue.splice(0)) release() }
           })
         } })
       }
@@ -47,6 +49,13 @@ try {
 
   await page.goto(new URL('dist/RosterDelta.html', root).href)
   await ready()
+  const certificate = page.getByRole('region', { name: 'Proof' })
+  await certificate.getByText('Optimal, verified').waitFor()
+  assert.match(await certificate.innerText(), /63 edges checked/)
+  for (const expected of [/Gave one seat to a different person\. Rejected: Claimed assignments do not match/, /Claimed one fewer change.*Rejected: Claimed cost or objective/, /Moved one unit of flow.*Rejected: Flow does not balance/]) {
+    await button('Tamper with proof').click()
+    await certificate.getByText(expected).waitFor()
+  }
   await schedule.getByText('Bo Lin', { exact: true }).first().waitFor()
   assert.match(await metrics.innerText(), /Seats changed\s+2/)
   assert.equal(await page.getByRole('region', { name: 'Linked changes in this block' }).getByRole('listitem').count(), 2)
@@ -124,7 +133,6 @@ try {
   await ready()
   assert.match(await metrics.innerText(), /Critical vacancies\s+0/)
 
-  await button('Scenarios').click()
   await button(/Night Market Crew/).click()
   await page.getByText('Same optimal cost', { exact: true }).waitFor()
   await button('Edit roster').click()
@@ -142,7 +150,6 @@ try {
   await page.getByText('Edited night market', { exact: false }).first().waitFor()
   await page.getByRole('heading', { name: 'Radio control' }).waitFor()
 
-  await button('Scenarios').click()
   await button(/Two-block production crew/).click()
   await ready()
   await button(/Ari Shah/).click()
@@ -151,7 +158,6 @@ try {
   await exchange.getByText(/Morning.*Audio lead/).first().waitFor()
   await exchange.getByText(/Evening.*Support desk/).first().waitFor()
 
-  await button('Scenarios').click()
   await button(/Winter Showcase/).click()
   await ready()
   await button('Backup risk').click()

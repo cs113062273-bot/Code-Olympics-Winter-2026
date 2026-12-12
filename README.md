@@ -43,7 +43,7 @@ The mathematics is classical: a min-cost flow with lexicographic weights, reduce
 
 1. In Winter Showcase, click **Chen Wu** to compare the precise cost of requiring that assignment.
 2. In **Backup risk**, review locked positions first. Use **Joint scenario** to check what happens when both Bo and Chen are unavailable in the same block.
-3. Open **View proof** to check or download the certificate. **Two-block production crew** demonstrates a shift cap moving work between two blocks.
+3. The green panel shows the verifier's result for the current answer. Press **Tamper with proof** to forge the proof in one of three ways (wrong person, understated cost, unbalanced flow) and watch the verifier reject each one. Open **View proof** to check or download the certificate. **Two-block production crew** demonstrates a shift cap moving work between two blocks.
 
 ```sh
 cd rosterdelta

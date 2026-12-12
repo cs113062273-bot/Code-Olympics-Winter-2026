@@ -10,6 +10,7 @@ import schema from '../../cases/roster.schema.json' with { type: 'json' }
 import SolverWorker from './worker.ts?worker&inline'
 import { limits, parseCondition, parseRoster } from '../domain.ts'
 import type { AtomicCondition, Condition, Roster, Seat } from '../domain.ts'
+import type { Proof } from '../engine.ts'
 import { WorkerClient } from './worker-client.ts'
 import { escape, render, seatName, staffName, state, time } from './view.ts'
 import { createEditor } from './editor.ts'
@@ -24,17 +25,16 @@ const app = document.querySelector<HTMLDivElement>('#app')!
 app.innerHTML = `
   <header class="topbar">
     <div class="wrap top-inner">
-      <div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div><span>Roster<span class="brand-accent">Delta</span></span></div>
+      <div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div><span>RosterDelta</span><small>Certified roster repair</small></div>
       <div class="toolbar">
-        <button class="button ghost" data-action="scenarios"><span aria-hidden="true">▤</span> Scenarios</button>
-        <button class="button ghost" data-action="import"><span aria-hidden="true">↑</span> Import roster</button>
+        <button class="button ghost" data-action="import">Import roster</button>
         <button class="button ghost" data-action="editor">Edit roster</button>
-        <button class="button ghost top-proof" data-action="verify-file">Verify proof</button>
+        <button class="button ghost" data-action="verify-file">Verify a proof file</button>
       </div>
     </div>
   </header>
   <main class="wrap" id="workspace" aria-label="Roster repair" aria-busy="true"><div class="loading">Loading roster…</div></main>
-  <footer class="wrap footer"><span>RosterDelta</span><span>Times in UTC · Files are processed locally</span></footer>
+  <footer class="wrap footer"><span>Times in UTC. Rosters and proofs stay on this device.</span></footer>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <input type="file" id="roster-file" accept="application/json,.json" hidden>
   <input type="file" id="proof-file" accept="application/json,.json" hidden>
@@ -44,6 +44,8 @@ const dialog = document.querySelector<HTMLDialogElement>('#dialog')!
 const notification = document.querySelector<HTMLElement>('#notification')!
 const worker = new WorkerClient(() => new SolverWorker())
 const ask = worker.ask.bind(worker)
+const timed = worker.timed.bind(worker)
+state.samples = examples.map(({ value, summary }) => ({ title: value.title, summary }))
 let contextVersion = 0
 let proofRequest = 0
 
@@ -66,12 +68,13 @@ async function load(input: unknown, origin: string, preserveSeat = false) {
   state.error = undefined
   render()
   try {
-    const { roster, plan } = await ask('load', { input })
+    const { value: { roster, plan }, ms } = await timed('load', { input })
     const seat = defaultSeat(roster, preserveSeat ? state.seat : '')
     Object.assign(state, { roster, base: plan, plan, origin, mode: 'choices', condition: null, proof: undefined, exchange: [],
-      block: seat?.blockId ?? roster.blocks[0]?.id ?? '', seat: seat?.id ?? '', choices: [], backups: [] })
+      block: seat?.blockId ?? roster.blocks[0]?.id ?? '', seat: seat?.id ?? '', choices: [], backups: [], solveMs: ms, query: undefined, check: { status: 'idle' } })
     state.busy = false
     await updatePanel()
+    void certify()
   } catch (error) {
     state.busy = false
     showError(error)
@@ -85,12 +88,12 @@ async function updatePanel() {
   render()
   try {
     if (state.mode === 'backup' && state.block) {
-      const backups = await ask('backup', { blockId: state.block })
-      if (current === refreshId) state.backups = backups
+      const { value: backups, ms } = await timed('backup', { blockId: state.block })
+      if (current === refreshId) { state.backups = backups; state.query = { count: backups.length, ms } }
     } else if (state.seat) {
-      const choices = await ask('choices', { seatId: state.seat })
-      if (current === refreshId) state.choices = choices
-    } else state.choices = []
+      const { value: choices, ms } = await timed('choices', { seatId: state.seat })
+      if (current === refreshId) { state.choices = choices; state.query = { count: choices.length, ms } }
+    } else { state.choices = []; state.query = undefined }
   } catch (error) {
     if (current === refreshId) showError(error)
   } finally {
@@ -110,10 +113,74 @@ async function choose(condition: Condition | null, switchToBackup = false) {
     state.exchange = exchange
     state.condition = condition
     state.plan = proof.outcome.status === 'optimal' ? proof.outcome.plan : state.base
+    state.check = { status: 'idle' }
     state.busy = false
+    void certify()
     if (switchToBackup) { state.mode = 'backup'; await updatePanel() }
   } catch (error) { showError(error) }
   finally { state.busy = false; render() }
+}
+
+/** Checks the proof for the current view in the worker, as an outside reviewer would, and shows the result. */
+let certifyId = 0
+async function certify() {
+  const id = ++certifyId
+  const condition = state.condition
+  const current = () => id === certifyId && state.condition === condition
+  state.check = { status: 'checking' }
+  render()
+  try {
+    const proof = state.proof ?? (await ask('proof', { condition })).proof
+    if (!current()) return
+    state.proof = proof
+    const { value, ms } = await timed('verify', { proof })
+    if (!current()) return
+    state.check = { status: 'verified', kind: value.proofKind, edges: value.edgesChecked, ms }
+  } catch (error) {
+    if (!current()) return
+    state.check = { status: 'failed', message: error instanceof Error ? error.message : String(error) }
+  }
+  render()
+}
+
+const tampering: Array<{ label: string; apply: (proof: Proof) => void }> = [
+  { label: 'Gave one seat to a different person', apply: proof => {
+    if (proof.outcome.status !== 'optimal') { proof.outcome.reason = 'This condition is feasible.'; return }
+    const assignments = proof.outcome.plan.assignments
+    const index = Math.max(0, assignments.findIndex(person => person !== null))
+    assignments[index] = proof.roster.staff.find(person => person.id !== assignments[index])?.id ?? null
+  } },
+  { label: 'Claimed one fewer change than the proof supports', apply: proof => {
+    if (proof.outcome.status !== 'optimal') { proof.outcome = { status: 'optimal', plan: state.base!, delta: 0 }; return }
+    proof.outcome.plan.objective.changed -= 1
+    proof.outcome.plan.cost -= 1
+    proof.outcome.delta -= 1
+  } },
+  { label: 'Moved one unit of flow in the certificate', apply: proof => {
+    const index = proof.base.flow.findIndex(value => value > 0)
+    proof.base.flow[index] -= 1
+  } },
+]
+let tamperIndex = 0
+
+async function tamper() {
+  const check = state.check
+  if (check.status !== 'verified' || !state.proof || state.busy) return
+  const { label, apply } = tampering[tamperIndex++ % tampering.length]
+  const forged = structuredClone(state.proof)
+  apply(forged)
+  check.tamper = { running: true }
+  render()
+  let result: { label: string; message: string; accepted: boolean }
+  try {
+    await ask('verify', { proof: forged })
+    result = { label, message: '', accepted: true }
+  } catch (error) {
+    result = { label, message: error instanceof Error ? error.message : String(error), accepted: false }
+  }
+  if (state.check !== check) return
+  check.tamper = { running: false, ...result }
+  render()
 }
 
 function openDialog(title: string, content: string) {
@@ -173,10 +240,12 @@ function switchBlock(blockId: string) {
 
 function clearCondition() {
   contextVersion++
+  if (state.condition === null) return
   state.exchange = []
   state.condition = null
   state.plan = state.base
   state.proof = undefined
+  void certify()
 }
 
 function reportAbsence() {
@@ -305,6 +374,7 @@ app.addEventListener('click', event => {
       break
     case 'cancel': contextVersion++; worker.cancel(); break
     case 'proof': void showProof(); break
+    case 'tamper': void tamper(); break
     case 'all-changes': showChanges(); break
     case 'get-proof': if (state.proof) download('rosterdelta-proof.json', JSON.stringify(state.proof, null, 2)); break
     case 'export':

@@ -20,6 +20,7 @@ type Request = { [Key in keyof RequestData]: { id: number; kind: Key } & Request
 let engine: Engine | undefined
 
 self.onmessage = ({ data }: MessageEvent<Request>) => {
+  const started = performance.now()
   try {
     let result: ResultData[keyof ResultData]
     if (data.kind === 'verify') {
@@ -37,7 +38,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
         result = { proof, exchange: explainExchange(proof) }
       }
     }
-    self.postMessage({ id: data.id, ok: true, result })
+    self.postMessage({ id: data.id, ok: true, result, ms: performance.now() - started })
   } catch (error) {
     self.postMessage({ id: data.id, ok: false, error: error instanceof Error ? error.message : String(error) })
   }

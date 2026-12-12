@@ -1,7 +1,8 @@
 import type { Roster } from '../domain.ts'
 import type { RequestData, ResultData } from './worker.ts'
 
-interface WorkerReply { id: number; ok: boolean; result?: unknown; error?: string }
+interface WorkerReply { id: number; ok: boolean; result?: unknown; error?: string; ms?: number }
+export interface Timed<Value> { value: Value; ms: number }
 type WorkerPort = Pick<Worker, 'onmessage' | 'onerror' | 'postMessage' | 'terminate'>
 
 export class WorkerClient {
@@ -12,7 +13,7 @@ export class WorkerClient {
   private loaded = false
   private restore?: Promise<unknown>
   private nextId = 0
-  private pending = new Map<number, { timer: ReturnType<typeof setTimeout>; resolve: (value: unknown) => void; reject: (reason: Error) => void }>()
+  private pending = new Map<number, { timer: ReturnType<typeof setTimeout>; resolve: (value: Timed<unknown>) => void; reject: (reason: Error) => void }>()
 
   constructor(create: () => WorkerPort, deadlineMs = 20_000) {
     this.create = create
@@ -29,7 +30,7 @@ export class WorkerClient {
       if (!request) return
       clearTimeout(request.timer)
       this.pending.delete(data.id)
-      if (data.ok) request.resolve(data.result)
+      if (data.ok) request.resolve({ value: data.result, ms: data.ms ?? 0 })
       else request.reject(new Error(data.error ?? 'The calculation failed.'))
     }
     port.onerror = () => {
@@ -38,12 +39,12 @@ export class WorkerClient {
     return port
   }
 
-  private send<Key extends keyof RequestData>(kind: Key, data: RequestData[Key]): Promise<ResultData[Key]> {
+  private send<Key extends keyof RequestData>(kind: Key, data: RequestData[Key]): Promise<Timed<ResultData[Key]>> {
     return new Promise((resolve, reject) => {
       const port = this.open()
       const id = ++this.nextId
       const timer = setTimeout(() => this.cancel('The calculation reached its time limit. The last roster is available to retry.'), this.deadlineMs)
-      this.pending.set(id, { timer, resolve: value => resolve(value as ResultData[Key]), reject })
+      this.pending.set(id, { timer, resolve: value => resolve(value as Timed<ResultData[Key]>), reject })
       try {
         port.postMessage({ kind, id, ...data })
       } catch (error) {
@@ -55,6 +56,11 @@ export class WorkerClient {
   }
 
   async ask<Key extends keyof RequestData>(kind: Key, data: RequestData[Key]): Promise<ResultData[Key]> {
+    return (await this.timed(kind, data)).value
+  }
+
+  /** Like ask, but also returns the computation time measured inside the worker. */
+  async timed<Key extends keyof RequestData>(kind: Key, data: RequestData[Key]): Promise<Timed<ResultData[Key]>> {
     if (kind !== 'load' && kind !== 'verify' && this.roster && !this.loaded) {
       const recovery = this.restore ?? this.send('load', { input: this.roster })
       this.restore = recovery
@@ -67,7 +73,7 @@ export class WorkerClient {
     }
     const result = await this.send(kind, data)
     if (kind === 'load') {
-      this.roster = (result as ResultData['load']).roster
+      this.roster = (result.value as ResultData['load']).roster
       this.loaded = true
     }
     return result
