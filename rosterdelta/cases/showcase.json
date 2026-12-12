@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "title": "Winter Showcase",
+  "blocks": [
+    {"id":"setup","label":"Setup","start":"2026-12-19T10:00:00Z","end":"2026-12-19T12:00:00Z"},
+    {"id":"doors","label":"Doors open","start":"2026-12-19T14:00:00Z","end":"2026-12-19T16:00:00Z"},
+    {"id":"strike","label":"Strike","start":"2026-12-19T18:00:00Z","end":"2026-12-19T20:00:00Z"}
+  ],
+  "staff": [
+    {"id":"alex","name":"Alex Morgan","skills":["audio"],"blocks":["setup","doors"],"maxShifts":2},
+    {"id":"bo","name":"Bo Lin","skills":["audio","stage"],"blocks":["setup","doors","strike"],"maxShifts":3},
+    {"id":"chen","name":"Chen Wu","skills":["audio","checkin"],"blocks":["doors","strike"],"maxShifts":2},
+    {"id":"dee","name":"Dee Patel","skills":["checkin","runner"],"blocks":["setup","doors"],"maxShifts":2},
+    {"id":"eli","name":"Eli Ramos","skills":["runner"],"blocks":["doors","strike"],"maxShifts":2},
+    {"id":"finn","name":"Finn Brooks","skills":["stage"],"blocks":["doors","strike"],"maxShifts":2},
+    {"id":"liv","name":"Liv Hassan","skills":["lighting"],"blocks":["setup","doors","strike"],"maxShifts":3},
+    {"id":"kit","name":"Kit Young","skills":["greenroom"],"blocks":["doors"],"maxShifts":1}
+  ],
+  "seats": [
+    {"id":"setup-audio","label":"Sound check","blockId":"setup","skill":"audio","critical":true,"published":"alex","locked":true},
+    {"id":"setup-stage","label":"Stage setup","blockId":"setup","skill":"stage","critical":false,"published":"bo"},
+    {"id":"setup-checkin","label":"Registration setup","blockId":"setup","skill":"checkin","critical":false,"published":"dee"},
+    {"id":"setup-lighting","label":"Lighting check","blockId":"setup","skill":"lighting","critical":false,"published":"liv"},
+    {"id":"audio-lead","label":"Audio lead","blockId":"doors","skill":"audio","critical":true,"published":"alex"},
+    {"id":"stage-desk","label":"Stage desk","blockId":"doors","skill":"stage","critical":false,"published":"bo"},
+    {"id":"check-in","label":"Check-in desk","blockId":"doors","skill":"checkin","critical":false,"published":"chen"},
+    {"id":"runner","label":"Floor runner","blockId":"doors","skill":"runner","critical":false,"published":"dee"},
+    {"id":"lighting","label":"Lighting booth","blockId":"doors","skill":"lighting","critical":true,"published":"liv","locked":true},
+    {"id":"green-room","label":"Green room","blockId":"doors","skill":"greenroom","critical":false,"published":"kit"},
+    {"id":"strike-audio","label":"Audio teardown","blockId":"strike","skill":"audio","critical":false,"published":"chen"},
+    {"id":"strike-stage","label":"Stage teardown","blockId":"strike","skill":"stage","critical":false,"published":"finn"},
+    {"id":"strike-lighting","label":"Lighting teardown","blockId":"strike","skill":"lighting","critical":false,"published":"liv"},
+    {"id":"strike-runner","label":"Equipment return","blockId":"strike","skill":"runner","critical":false,"published":"eli"}
+  ],
+  "absences": [{"staffId":"alex","blockId":"doors"}]
+}

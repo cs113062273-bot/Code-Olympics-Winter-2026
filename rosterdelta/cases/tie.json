@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "title": "Night Market Crew",
+  "blocks": [{"id":"opening","label":"Opening rush","start":"2026-12-21T17:00:00Z","end":"2026-12-21T20:00:00Z"}],
+  "staff": [
+    {"id":"mika","name":"Mika Bell","skills":["radio"],"blocks":["opening"],"maxShifts":1},
+    {"id":"jay","name":"Jay Tran","skills":["radio"],"blocks":["opening"],"maxShifts":1},
+    {"id":"robin","name":"Robin Lam","skills":["radio"],"blocks":["opening"],"maxShifts":1},
+    {"id":"imani","name":"Imani Ross","skills":["desk"],"blocks":["opening"],"maxShifts":1}
+  ],
+  "seats": [
+    {"id":"radio","label":"Radio dispatch","blockId":"opening","skill":"radio","critical":true,"published":"mika"},
+    {"id":"desk","label":"Information desk","blockId":"opening","skill":"desk","critical":false,"published":"imani"}
+  ],
+  "absences": [{"staffId":"mika","blockId":"opening"}]
+}

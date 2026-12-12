@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "title": "Museum Open House",
+  "blocks": [{"id":"floor","label":"Visitor hours","start":"2026-12-20T13:00:00Z","end":"2026-12-20T16:00:00Z"}],
+  "staff": [
+    {"id":"jules","name":"Jules Park","skills":["guide"],"blocks":["floor"],"maxShifts":1},
+    {"id":"ari","name":"Ari Shah","skills":["guide","desk"],"blocks":["floor"],"maxShifts":1},
+    {"id":"sam","name":"Sam Cole","skills":["desk","doors"],"blocks":["floor"],"maxShifts":1},
+    {"id":"noa","name":"Noa Silva","skills":["doors"],"blocks":["floor"],"maxShifts":1}
+  ],
+  "seats": [
+    {"id":"tour","label":"Gallery tour lead","blockId":"floor","skill":"guide","critical":true,"published":"jules"},
+    {"id":"visitor-desk","label":"Visitor desk","blockId":"floor","skill":"desk","critical":false,"published":"ari"},
+    {"id":"entry","label":"Entry support","blockId":"floor","skill":"doors","critical":false,"published":"sam"}
+  ],
+  "absences": [{"staffId":"jules","blockId":"floor"}]
+}

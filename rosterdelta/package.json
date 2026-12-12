@@ -1,0 +1,26 @@
+{
+  "name": "rosterdelta",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build --base ./ && node scripts/pack.mjs",
+    "start": "node scripts/serve.mjs",
+    "test": "node --test",
+    "bench": "node research/benchmark.ts",
+    "test:browser": "node scripts/browser-check.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/dm-sans": "^5.2.6",
+    "@fontsource-variable/space-grotesk": "^5.2.10",
+    "@types/node": "^24.0.0",
+    "axe-core": "^4.14.1",
+    "playwright-core": "^1.66.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.2"
+  }
+}
