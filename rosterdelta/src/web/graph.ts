@@ -3,6 +3,7 @@
 // (for the base repair and joint scenarios), so the picture cannot disagree with the proof.
 import type { Plan, Roster } from '../domain.ts'
 import type { ExchangeStep } from '../exchange.ts'
+import { escape } from './format.ts'
 
 export interface GraphInput {
   roster: Roster
@@ -27,8 +28,6 @@ const pool: Key = 'pool'
 const personKey = (id: string | null): Key => id === null ? pool : `p:${id}`
 const seatKey = (id: string): Key => `s:${id}`
 
-const characters: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-const escape = (value: string) => value.replace(/[&<>"']/g, character => characters[character])
 
 /** Engine cost of one seat arc, mirroring buildGraph: vacancies carry the radix weights, people the change count. */
 function seatCost(roster: Roster, seatId: string, staffId: string | null): number {

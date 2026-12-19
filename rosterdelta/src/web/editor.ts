@@ -1,5 +1,5 @@
 import type { Roster } from '../domain.ts'
-import { escape } from './view.ts'
+import { escape } from './format.ts'
 
 type Section = 'blocks' | 'staff' | 'seats' | 'absences'
 type Field = [name: string, label: string, kind?: 'number' | 'list' | 'boolean' | 'nullable']
