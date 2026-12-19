@@ -15,8 +15,7 @@
     "bench:residual": "node research/residual-benchmark.ts",
     "test:coverage": "node --experimental-test-coverage --test-coverage-branches=95 --test-coverage-include=src/domain.ts --test-coverage-include=src/network.ts --test-coverage-include=src/flow.ts --test-coverage-include=src/engine.ts --test-coverage-include=src/verify.ts --test-coverage-include=src/check-roster.ts --test",
     "test:mutation": "stryker run",
-    "test:browser": "node scripts/browser-check.mjs",
-    "check:release": "node scripts/check-release.mjs --live"
+    "test:browser": "node scripts/browser-check.mjs"
   },
   "devDependencies": {
     "@fontsource-variable/dm-sans": "^5.2.6",

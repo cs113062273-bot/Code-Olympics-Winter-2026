@@ -1,4 +1,7 @@
-import type { Roster } from '../src/domain.ts'
+// Maximum-size rosters and the stress run shared by the CLI, the browser workbench and the tests.
+import type { AtomicCondition, Roster } from './domain.ts'
+import { Engine } from './engine.ts'
+import { verify } from './verify.ts'
 
 /** The largest roster the input contract accepts: 300 staff, 24 blocks and 500 seats, every person eligible everywhere. */
 export function denseRoster(): Roster {
@@ -41,5 +44,64 @@ export function constrainedRoster(seed = 1): Roster {
     if (lockable) { lockedIn.add(`${published}|${seat.blockId}`); lockedShifts.set(published, (lockedShifts.get(published) ?? 0) + 1) }
     return { ...seat, skill, critical: index % 5 === 0, published: index % 17 === 0 && !lockable ? null : published, locked: lockable }
   })
-  return { ...dense, title: 'Constrained maximum roster', staff, seats, absences }
+  return { ...dense, title: `Constrained maximum roster, seed ${seed}`, staff, seats, absences }
+}
+
+export interface StressReport {
+  seed: number; staff: number; blocks: number; seats: number; edges: number
+  solveMs: number
+  /** Every replacement for every seat plus every refusal by a current assignee, answered from one solve. */
+  conditions: number; feasible: number; queryMs: number
+  /** Conditions re-solved from scratch, and how many gave the same answer as the residual query. */
+  samples: number; agree: number; freshMs: number
+  verified: number; verifyMs: number
+}
+
+/**
+ * Answers every what-if on a maximum-size roster from one solve, then re-solves an evenly spaced
+ * sample from scratch and verifies its proofs. The re-solve time per condition is measured, not assumed.
+ */
+export function runStress(seed: number, sampleCount = 12): StressReport {
+  const clock = () => performance.now()
+  let started = clock()
+  const engine = new Engine(constrainedRoster(seed))
+  const solveMs = clock() - started
+
+  started = clock()
+  type Answer = { condition: AtomicCondition; delta: number | null }
+  const replacements: Answer[] = engine.roster.seats.flatMap(seat => engine.choices(seat.id)
+    .map(choice => ({ condition: { kind: 'assign' as const, seatId: seat.id, staffId: choice.staffId }, delta: choice.delta })))
+  const refusals: Answer[] = engine.backups()
+    .map(backup => ({ condition: { kind: 'decline' as const, staffId: backup.staffId, blockId: backup.blockId }, delta: backup.delta }))
+  const queryMs = clock() - started
+  const answers = [...replacements, ...refusals]
+
+  // Evenly spaced picks from both kinds, so the check covers refusals as well as replacements.
+  const spaced = (list: Answer[], count: number) => list.filter((_, index) => index % Math.max(1, Math.floor(list.length / count)) === 0).slice(0, count)
+  const sample = [...spaced(replacements, sampleCount - 4), ...spaced(refusals, 4)]
+  started = clock()
+  const fresh = sample.map(answer => engine.resolveFresh(answer.condition))
+  const freshMs = (clock() - started) / sample.length
+  const agree = sample.filter((answer, index) => {
+    const outcome = fresh[index]
+    return (outcome.status === 'optimal' ? outcome.delta : null) === answer.delta
+  }).length
+
+  started = clock()
+  let verified = 0
+  let edges = 0
+  for (const answer of sample) {
+    try {
+      edges = verify(engine.prove(answer.condition)).edgesChecked
+      verified++
+    } catch { /* A rejected proof is reported through the count, not thrown. */ }
+  }
+  const verifyMs = (clock() - started) / sample.length
+
+  const { roster } = engine
+  return {
+    seed, staff: roster.staff.length, blocks: roster.blocks.length, seats: roster.seats.length, edges, solveMs,
+    conditions: answers.length, feasible: answers.filter(answer => answer.delta !== null).length, queryMs,
+    samples: sample.length, agree, freshMs, verified, verifyMs,
+  }
 }

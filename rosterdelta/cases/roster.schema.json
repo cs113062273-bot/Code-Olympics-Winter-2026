@@ -3,7 +3,9 @@
   "title": "RosterDelta input v1",
   "type": "object",
   "required": ["version", "title", "blocks", "staff", "seats"],
+  "additionalProperties": false,
   "properties": {
+    "$schema": { "type": "string" },
     "version": { "const": 1 },
     "title": { "$ref": "#/$defs/label" },
     "blocks": { "type": "array", "maxItems": 24, "items": { "$ref": "#/$defs/block" } },
@@ -16,11 +18,11 @@
     "label": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S" },
     "utc": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$" },
     "block": {
-      "type": "object", "required": ["id", "label", "start", "end"],
+      "type": "object", "required": ["id", "label", "start", "end"], "additionalProperties": false,
       "properties": { "id": { "$ref": "#/$defs/id" }, "label": { "$ref": "#/$defs/label" }, "start": { "$ref": "#/$defs/utc" }, "end": { "$ref": "#/$defs/utc" } }
     },
     "person": {
-      "type": "object", "required": ["id", "name", "skills", "blocks", "maxShifts"],
+      "type": "object", "required": ["id", "name", "skills", "blocks", "maxShifts"], "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" }, "name": { "$ref": "#/$defs/label" },
         "skills": { "type": "array", "maxItems": 100, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
@@ -29,7 +31,7 @@
       }
     },
     "seat": {
-      "type": "object", "required": ["id", "label", "blockId", "skill", "critical", "published"],
+      "type": "object", "required": ["id", "label", "blockId", "skill", "critical", "published"], "additionalProperties": false,
       "properties": {
         "id": { "$ref": "#/$defs/id" }, "label": { "$ref": "#/$defs/label" }, "blockId": { "$ref": "#/$defs/id" },
         "skill": { "$ref": "#/$defs/id" }, "critical": { "type": "boolean" },
@@ -37,7 +39,7 @@
       }
     },
     "absence": {
-      "type": "object", "required": ["staffId", "blockId"],
+      "type": "object", "required": ["staffId", "blockId"], "additionalProperties": false,
       "properties": { "staffId": { "$ref": "#/$defs/id" }, "blockId": { "$ref": "#/$defs/id" } }
     }
   }

@@ -12,7 +12,9 @@ import { limits, parseCondition, parseRoster } from '../domain.ts'
 import type { AtomicCondition, Condition, Roster, Seat } from '../domain.ts'
 import type { Proof } from '../engine.ts'
 import { WorkerClient } from './worker-client.ts'
-import { escape, render, seatName, staffName, state, time } from './view.ts'
+import { duration, escape, render, seatName, staffName, state, time } from './view.ts'
+import { constrainedRoster } from '../stress.ts'
+import type { StressReport } from '../stress.ts'
 import { createEditor } from './editor.ts'
 
 const examples = [
@@ -27,6 +29,7 @@ app.innerHTML = `
     <div class="wrap top-inner">
       <div class="brand"><div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></div><span>RosterDelta</span><small>Certified roster repair</small></div>
       <div class="toolbar">
+        <button class="button ghost stress-button" data-action="stress">Stress test</button>
         <button class="button ghost" data-action="import">Import roster</button>
         <button class="button ghost" data-action="editor">Edit roster</button>
         <button class="button ghost" data-action="verify-file">Verify a proof file</button>
@@ -232,6 +235,42 @@ async function showProof() {
   } catch (error) { if (stillCurrent()) showError(error) }
 }
 
+const whole = new Intl.NumberFormat('en')
+let stressSeed = 0
+
+function showStress(report?: StressReport, running = false) {
+  const intro = `<p>Generate a maximum-size roster with 300 staff, 24 blocks and 500 seats, using sparse skills, partial availability, shift caps, locks and absences. RosterDelta answers every replacement and refusal question from one solve, then re-solves a sample from scratch and verifies its proofs.</p>`
+  const controls = `<div class="dialog-actions">${report ? '<button class="button secondary" data-action="stress-open">Open this roster</button>' : ''}<button class="button primary" data-action="stress-run" ${running ? 'disabled' : ''}>${running ? 'Running…' : report ? 'Run on a new roster' : 'Run stress test'}</button></div>`
+  if (!report) {
+    openDialog('Stress test', `<div class="dialog-body stress-body">${intro}${running ? `<p class="stress-running" role="status">Answering every what-if on seed ${stressSeed}…</p>` : ''}</div>${controls}`)
+    return
+  }
+  // The re-solve figure multiplies a measured per-condition time by the number of conditions.
+  const resolveAll = report.freshMs * report.conditions
+  const tile = (value: string, label: string, detail: string, tone = '') => `<div class="stress-tile ${tone}"><strong>${value}</strong><span>${label}</span><small>${detail}</small></div>`
+  openDialog('Stress test', `<div class="dialog-body stress-body">${intro}
+    <p class="stress-meta">Seed ${report.seed} · ${whole.format(report.staff)} staff · ${report.blocks} blocks · ${whole.format(report.seats)} seats · ${whole.format(report.edges)} network edges · base solve ${duration(report.solveMs)}</p>
+    <div class="stress-grid">
+      ${tile(whole.format(report.conditions), 'exact what-ifs answered', `${whole.format(report.feasible)} feasible, ${whole.format(report.conditions - report.feasible)} proved impossible · ${duration(report.queryMs)}`, 'hero')}
+      ${tile(duration(resolveAll), 'to re-solve each from scratch', `${duration(report.freshMs)} measured per re-solve × ${whole.format(report.conditions)}`)}
+      ${tile(`${report.agree} / ${report.samples}`, 'sampled answers match a fresh re-solve', 'Replacements and refusals, evenly spaced', report.agree === report.samples ? 'ok' : 'bad')}
+      ${tile(`${report.verified} / ${report.samples}`, 'sampled proofs verified', `${duration(report.verifyMs)} each, without the solver`, report.verified === report.samples ? 'ok' : 'bad')}
+    </div>
+    <p class="stress-speedup">${whole.format(Math.round(resolveAll / report.queryMs))}× less time than re-solving every condition on this roster and machine.</p>
+  </div>${controls}`)
+}
+
+async function runStressTest() {
+  stressSeed = 1 + Math.floor(Math.random() * 99_999)
+  showStress(undefined, true)
+  try {
+    const report = await ask('stress', { seed: stressSeed })
+    if (dialog.open) showStress(report)
+  } catch (error) {
+    if (dialog.open) openDialog('Stress test', `<div class="dialog-body"><p role="alert">${escape((error as Error).message)}</p></div>`)
+  }
+}
+
 function switchBlock(blockId: string) {
   contextVersion++
   state.block = blockId
@@ -334,6 +373,9 @@ app.addEventListener('click', event => {
   const id = button.dataset.id ?? ''
   switch (action) {
     case 'close': dialog.close(); break
+    case 'stress': showStress(); break
+    case 'stress-run': void runStressTest(); break
+    case 'stress-open': dialog.close(); void load(constrainedRoster(stressSeed), `Stress roster, seed ${stressSeed}`); break
     case 'scenarios':
       openDialog('Open a scenario', `<div class="dialog-body example-list">${examples.map(({ value, summary }, index) => `<button class="example" data-action="example" data-id="${index}"><span><strong>${escape(value.title)}</strong><small>${escape(summary)}</small></span><span aria-hidden="true">→</span></button>`).join('')}</div>`)
       break

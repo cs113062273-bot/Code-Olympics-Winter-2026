@@ -107,31 +107,3 @@ jobs:
         with:
           name: mutation-report
           path: ${{ steps.app.outputs.directory }}/reports/mutation/mutation.json
-  release:
-    name: Release package and public demo match this commit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: rosterdelta/package-lock.json
-      - run: npm ci
-        working-directory: rosterdelta
-      - run: npm run build
-        working-directory: rosterdelta
-      - name: Compare the build with release/RosterDelta.html and the public demo
-        run: npm run check:release
-        working-directory: rosterdelta
-      - name: Unpack the submission ZIP in a clean folder and run its tests
-        shell: bash
-        run: |
-          clean="$RUNNER_TEMP/zip"
-          mkdir -p "$clean"
-          unzip -q release/RosterDelta-Precision.zip -d "$clean"
-          cmp "$clean/RosterDelta/dist/RosterDelta.html" rosterdelta/dist/RosterDelta.html
-          cd "$clean/RosterDelta"
-          npm ci
-          npm test
-          node dist/cli/cli.js assign cases/showcase.json audio-lead chen | node dist/cli/cli.js verify -

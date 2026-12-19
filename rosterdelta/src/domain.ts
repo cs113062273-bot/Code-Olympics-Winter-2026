@@ -25,8 +25,15 @@ export function record(value: unknown, label: string): Record<string, unknown> {
 }
 
 function list(value: unknown, label: string, max: number): unknown[] {
+  check(value !== undefined, `${label} is missing.`)
   check(Array.isArray(value) && value.length <= max, `${label} must be an array with at most ${max} entries.`)
   return value
+}
+
+// A misspelt optional field such as "lock" would otherwise be ignored and silently change the result.
+function known(row: Record<string, unknown>, where: string, allowed: string[]) {
+  const extra = Object.keys(row).find(key => !allowed.includes(key))
+  check(extra === undefined, `${where} has an unknown field "${extra}". Allowed fields: ${allowed.join(', ')}.`)
 }
 
 function label(value: unknown, field: string): string {
@@ -60,9 +67,11 @@ export function pair(first: string, second: string): string { return `${first}/$
 
 export function parseRoster(value: unknown): Roster {
   const root = record(value, 'Roster')
+  known(root, 'Roster', ['$schema', 'version', 'title', 'blocks', 'staff', 'seats', 'absences'])
   check(root.version === 1, 'Roster version must be 1.')
   const blocks = list(root.blocks, 'Blocks', limits.blocks).map((raw, index) => {
     const row = record(raw, `Block ${index + 1}`)
+    known(row, `Block ${index + 1}`, ['id', 'label', 'start', 'end'])
     const block = { id: id(row.id, 'Block ID'), label: label(row.label, 'Block label'), start: iso(row.start, 'Block start'), end: iso(row.end, 'Block end') }
     check(block.start < block.end, `Block ${block.id} must end after it starts.`)
     return block
@@ -75,6 +84,7 @@ export function parseRoster(value: unknown): Roster {
   const blockIds = new Set(blocks.map(block => block.id))
   const staff = list(root.staff, 'Staff', limits.staff).map((raw, index) => {
     const row = record(raw, `Staff ${index + 1}`)
+    known(row, `Staff ${index + 1}`, ['id', 'name', 'skills', 'blocks', 'maxShifts'])
     const staffId = id(row.id, 'Staff ID')
     const availability = list(row.blocks, `Available blocks for ${staffId}`, limits.blocks).map(item => id(item, 'Available block'))
     unique(availability, `Available blocks for ${staffId}`)
@@ -89,6 +99,7 @@ export function parseRoster(value: unknown): Roster {
   const staffIds = new Set(staff.map(person => person.id))
   const seats = list(root.seats, 'Seats', limits.seats).map((raw, index) => {
     const row = record(raw, `Seat ${index + 1}`)
+    known(row, `Seat ${index + 1}`, ['id', 'label', 'blockId', 'skill', 'critical', 'published', 'locked'])
     const seatId = id(row.id, 'Seat ID')
     const blockId = id(row.blockId, 'Seat block ID')
     const published = row.published === null ? null : id(row.published, 'Published assignment')
@@ -101,6 +112,7 @@ export function parseRoster(value: unknown): Roster {
   unique(seats.map(seat => seat.id), 'Seats')
   const absences = list(root.absences ?? [], 'Absences', limits.staff * limits.blocks).map((raw, index) => {
     const row = record(raw, `Absence ${index + 1}`)
+    known(row, `Absence ${index + 1}`, ['staffId', 'blockId'])
     const absence = { staffId: id(row.staffId, 'Absent staff ID'), blockId: id(row.blockId, 'Absence block ID') }
     check(staffIds.has(absence.staffId) && blockIds.has(absence.blockId), 'An absence refers to unknown staff or block.')
     return absence

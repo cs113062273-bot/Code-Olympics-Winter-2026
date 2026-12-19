@@ -1,6 +1,7 @@
 import type { Objective, Plan, Roster, Seat, Condition } from '../domain.ts'
 import type { Backup, Choice, Proof } from '../engine.ts'
 import type { ExchangeStep } from '../exchange.ts'
+import { renderGraph } from './graph.ts'
 
 export type Tamper = { running: true } | { running: false; label: string; message: string; accepted: boolean }
 export type Check =
@@ -24,7 +25,7 @@ const plurals: Record<string, string> = { person: 'people' }
 const count = (n: number, noun: string) => `${n} ${n === 1 ? noun : plurals[noun] ?? `${noun}s`}`
 const decimal = new Intl.NumberFormat('en', { maximumSignificantDigits: 2 })
 const whole = new Intl.NumberFormat('en')
-export const duration = (ms: number) => ms >= 1000 ? `${decimal.format(ms / 1000)} s` : `${ms < 10 ? decimal.format(ms) : whole.format(Math.round(ms))} ms`
+export const duration = (ms: number) => ms >= 5_400_000 ? `${decimal.format(ms / 3_600_000)} h` : ms >= 90_000 ? `${whole.format(Math.round(ms / 60_000))} min` : ms >= 1000 ? `${decimal.format(ms / 1000)} s` : `${ms < 10 ? decimal.format(ms) : whole.format(Math.round(ms))} ms`
 const blockLabel = (id: string) => state.roster?.blocks.find(block => block.id === id)?.label ?? id
 
 function initials(id: string) {
@@ -107,10 +108,14 @@ function capCard(link: { from?: string; to?: string }): string {
   return `<li class="move cap"><span class="step" aria-hidden="true">⇄</span><span class="where"><small>Shift totals</small> ${text}</span></li>`
 }
 
+const shownMoves = 12
+
 function chain(label: string, title: string, note: string, links: Link[]): string {
   let step = 0
   const items = links.map(link => 'cap' in link ? capCard(link) : moveCard(link, ++step))
-  return `<section class="moves" aria-label="${label}"><div class="moves-head"><h3>${title}</h3><p>${note}</p></div><ol>${items.join('')}</ol></section>`
+  // Large rosters can change hundreds of seats; the full list stays one click away in Review all changes.
+  const more = items.length > shownMoves ? `<li class="move more"><button class="text-button" data-action="all-changes">${items.length - shownMoves} more changes</button></li>` : ''
+  return `<section class="moves" aria-label="${label}"><div class="moves-head"><h3>${title}</h3><p>${note}</p></div><ol>${items.slice(0, shownMoves).join('')}${more}</ol></section>`
 }
 
 function certifiedLinks(): Link[] {
@@ -146,6 +151,21 @@ function handoffLinks(roster: Roster, plan: Plan): Move[] {
     index = formerPosts.length === 1 ? formerPosts[0] : -1
   }
   return moves.length < 2 ? [] : moves
+}
+
+function graphView(roster: Roster, plan: Plan, base: Plan): string {
+  const common = { roster, after: plan, block: state.block, seat: state.seat, exchange: state.exchange }
+  if (!state.condition) {
+    return renderGraph({ ...common, exchange: [], before: roster.seats.map(seat => seat.published), delta: null, title: 'Repair on the flow network',
+      note: 'Each arc is a person taking a post. The repair releases the red arcs and adds the green ones, and the certificate shows that no cheaper set of arcs exists.' })
+  }
+  if (state.exchange.length) {
+    return renderGraph({ ...common, before: base.assignments, delta: plan.cost - base.cost, title: 'Certified exchange cycle',
+      note: 'The cheapest residual cycle from the best repair to this choice, read from the proof. The moving dot walks it in order.' })
+  }
+  return renderGraph({ ...common, exchange: [], before: base.assignments, delta: null,
+    title: state.condition.kind === 'joint' ? 'Joint repair on the flow network' : 'Same as the best repair',
+    note: state.condition.kind === 'joint' ? 'All conditions are applied together and the network is solved again against the published roster.' : 'This condition already holds in the best repair, so no arc changes.' })
 }
 
 function renderMoves(roster: Roster, plan: Plan, base: Plan): string {
@@ -250,6 +270,7 @@ export function render() {
           </tbody></table></div>
           <div class="schedule-foot"><span><mark>Name</mark> changed from the published roster</span><span>${plan.objective.changed ? '<button class="text-button" data-action="all-changes">Review all changes</button>' : ''}${targetSeat && lockAvailable ? `<button class="text-button" data-action="lock">${targetSeat.locked ? 'Unlock' : 'Lock'} ${escape(targetSeat.label)}</button>` : ''}</span></div>
         </section>
+        ${failed ? '' : graphView(roster, plan, base)}
         ${failed ? '' : renderMoves(roster, plan, base)}
       </div>
       <aside class="panel analysis" aria-label="Alternatives and proof">

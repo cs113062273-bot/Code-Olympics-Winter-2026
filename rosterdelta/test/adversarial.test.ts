@@ -8,7 +8,7 @@ import type { Proof } from '../src/engine.ts'
 import { Engine } from '../src/engine.ts'
 import { explainExchange } from '../src/exchange.ts'
 import { verify } from '../src/verify.ts'
-import { constrainedRoster, denseRoster } from '../scripts/dense-roster.ts'
+import { constrainedRoster, denseRoster } from '../src/stress.ts'
 
 const mutationSample = process.env.ROSTERDELTA_MUTATION_SAMPLE === '1'
 function fixture(name: string): Roster {

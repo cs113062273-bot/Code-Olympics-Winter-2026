@@ -257,3 +257,67 @@ dialog::backdrop { background: #16202b70; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Flow network: the arcs the repair or the certified cycle touches */
+.graph { padding: 14px 20px 14px; }
+.graph-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 6px; }
+.graph-head h3 { font: 700 17px/1.2 var(--display); letter-spacing: -.02em; }
+.graph-head p { color: var(--muted); font-size: 13px; max-width: 70ch; margin-top: 3px; }
+.g-ledger { flex: none; font: 600 13px/1 var(--display); padding: 7px 10px; border-radius: 999px; white-space: nowrap; }
+.g-ledger.ok { background: var(--seal-soft); color: var(--seal); }
+.g-ledger.ok::before { content: '✓ '; }
+.g-ledger.bad { background: var(--risk-soft); color: var(--risk); }
+.graph svg { display: block; width: 100%; height: auto; overflow: visible; }
+.g-arc { fill: none; stroke-linecap: round; }
+.g-arc.option { stroke: #b9c4d6; stroke-width: 1.2; stroke-dasharray: 2 4; }
+.g-arc.kept { stroke: #9aa6a2; stroke-width: 2; }
+.g-arc.add { stroke: var(--seal); stroke-width: 3.2; stroke-dasharray: 9 6; animation: g-march 1.1s linear infinite; }
+.g-arc.remove { stroke: var(--risk); stroke-width: 2.6; stroke-dasharray: 3 5; }
+.g-head.add { fill: var(--seal); }
+.g-head.remove { fill: var(--risk); }
+@keyframes g-march { to { stroke-dashoffset: -30; } }
+.g-token { fill: var(--marker); stroke: var(--ink); stroke-width: 2; }
+.g-person circle { fill: #f4f6f5; stroke: var(--line-strong); stroke-width: 1.5; }
+.g-person.moving circle { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
+.g-person.absent circle { fill: var(--risk-soft); stroke: var(--risk); stroke-dasharray: 3 2; }
+.g-initials { font: 700 9.5px/1 var(--display); text-anchor: middle; fill: var(--ink); }
+.g-name { font: 500 12.5px/1 'DM Sans Variable', sans-serif; fill: var(--ink); paint-order: stroke; stroke: var(--paper); stroke-width: 4px; stroke-linejoin: round; }
+.g-person.absent .g-name { fill: var(--risk); }
+.g-seat rect { fill: #f4f6f5; stroke: var(--line-strong); stroke-width: 1.5; }
+.g-seat.moving rect { fill: var(--marker); stroke: var(--ink); stroke-width: 2; }
+.g-seat.selected rect { stroke: var(--accent); stroke-width: 2.5; }
+.g-seat.open rect { fill: var(--risk-soft); stroke: var(--risk); }
+.g-seat.open .g-name { fill: var(--risk); }
+.g-pool circle { fill: var(--ink); }
+.g-pool.moving circle { fill: var(--accent); }
+.g-pool .g-name { text-anchor: middle; fill: var(--muted); font-size: 11.5px; }
+.g-block { font: 700 11px/1 var(--display); letter-spacing: .06em; text-transform: uppercase; fill: var(--muted); }
+.g-cost rect { fill: var(--paper); stroke-width: 1.5; }
+.g-cost text { font: 700 11px/1 var(--display); text-anchor: middle; }
+.g-cost.add rect { stroke: var(--seal); }
+.g-cost.add text { fill: var(--seal); }
+.g-cost.remove rect { stroke: var(--risk); }
+.g-cost.remove text { fill: var(--risk); }
+.graph-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; color: var(--muted); font-size: 12.5px; }
+.graph-legend .key { display: inline-flex; align-items: center; gap: 7px; }
+.graph-legend .key::before { content: ''; width: 22px; height: 0; border-top: 3px solid; }
+.graph-legend .key.add::before { border-color: var(--seal); border-top-style: dashed; }
+.graph-legend .key.remove::before { border-color: var(--risk); border-top-style: dotted; }
+.graph-legend .key.kept::before { border-color: #9aa6a2; border-top-width: 2px; }
+.graph-legend .key.option::before { border-color: #b9c4d6; border-top-style: dotted; border-top-width: 2px; }
+@media (prefers-reduced-motion: reduce) { .g-arc.add { animation: none; } .g-token { display: none; } }
+
+/* Stress test */
+.stress-body { max-width: 760px; }
+.stress-running { margin-top: 14px; color: var(--accent); font-weight: 650; }
+.stress-meta { margin-top: 14px; color: var(--muted); font-size: 13px; }
+.stress-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.stress-tile { display: grid; gap: 3px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfb; }
+.stress-tile strong { font: 700 30px/1.05 var(--display); letter-spacing: -.03em; }
+.stress-tile span { font-weight: 650; font-size: 14px; }
+.stress-tile small { color: var(--muted); font-size: 12.5px; }
+.stress-tile.hero { background: var(--ink); border-color: var(--ink); color: #fff; }
+.stress-tile.hero small { color: #c9d1d8; }
+.stress-tile.ok strong { color: var(--seal); }
+.stress-tile.bad strong { color: var(--risk); }
+.stress-speedup { margin-top: 12px; font: 600 15px/1.3 var(--display); }

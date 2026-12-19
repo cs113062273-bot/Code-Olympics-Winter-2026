@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { denseRoster } from './dense-roster.ts'
+import { denseRoster } from '../src/stress.ts'
 
 const require = createRequire(import.meta.url)
 const root = new URL('../', import.meta.url)
